@@ -27,7 +27,7 @@ type EventBus interface {
 	CreateTask(id string, eventName EventName, data EventData, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error)
 	CreateNotice(id string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, target SignalTarget) (string, error)
 	// CreateNoticeWithID publishes a notice using a caller-allocated event ID.
-	CreateNoticeWithID(eventID string, id string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error)
+	CreateNoticeWithID(eventID string, id string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, target SignalTarget) (string, error)
 	// CreateNoticeWithParent creates a notice linked to a parent event.
 	CreateNoticeWithParent(id string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error)
 	// BeginTask marks a task as processing and emits SignalTaskBegin to the selected target.
@@ -162,18 +162,7 @@ func (p *PostgresEventBus) reconnectListener() *pgx.Conn {
 }
 
 func (p *PostgresEventBus) handleNotify(data NotifyData) {
-	var event Event
-	var err error
-	var workerID string
-	var memberFinished bool
-	creation := data.Signal == SignalTaskCreated || data.Signal == SignalNoticeCreated
-	if db, ok := p.repo.(*PgEventRepo); ok && creation {
-		var row GetEventForCreationSignalRow
-		row, err = db.queries.GetEventForCreationSignal(p.ctx, db.Pool, data.Event)
-		event, workerID, memberFinished = row.Event, row.WorkerEventID, row.BatchMemberFinished
-	} else {
-		event, err = p.repo.GetEvent(p.ctx, data.Event)
-	}
+	event, err := p.repo.GetEvent(p.ctx, data.Event)
 	if err != nil {
 		p.ctx.Logger().Error("failure loading event", "error", err, "eventId", data.Event, "signal", data.Signal, "target", data.Target)
 		return
@@ -182,31 +171,6 @@ func (p *PostgresEventBus) handleNotify(data NotifyData) {
 		"signal", data.Signal, "target", data.Target, "eventName", event.EventName, "eventType", event.EventType, "eventStatus", event.EventStatus)
 
 	eventCtx := p.getEventContext(&event)
-	// Durable tasks are dispatched by the batch queue. Their creation
-	// notification, if any, is only for observers.
-	finishNotice := workerID != "" && !memberFinished && data.Signal == SignalNoticeCreated
-	if workerID == "" && creation {
-		workerID = event.EventData.BatchWorkerID // Legacy notices carried ownership in their payload.
-	}
-	if workerID != "" && workerID != event.ID && !memberFinished {
-		leased, cancel, err := p.delegatedBatchContext(eventCtx, workerID)
-		switch {
-		case err == nil:
-			defer cancel()
-			eventCtx = leased
-		case errors.Is(err, pgx.ErrNoRows):
-			if data.Signal == SignalNoticeCreated {
-				if _, err := p.repo.ClaimEventForSignal(eventCtx, event.ID, data.Signal); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					eventCtx.Logger().Warn("clear obsolete batch notice signal", "error", err)
-				}
-			}
-			return
-		default:
-			eventCtx.Logger().Warn("load delegated batch lease", "error", err)
-			return
-		}
-	}
-
 	if data.Target == SignalObservers || data.Target == SignalAll {
 		triggerHandlers(eventCtx, event, p.getHandlers(data.Signal, HandlerRoleObserver, event.EventName), data.Signal)
 	}
@@ -220,11 +184,6 @@ func (p *PostgresEventBus) handleNotify(data NotifyData) {
 			return
 		}
 		triggerHandlers(eventCtx, claimedEvent, p.getHandlers(data.Signal, HandlerRoleConsumer, claimedEvent.EventName), data.Signal)
-		if finishNotice {
-			if err := p.finishBatchEvent(eventCtx, event.ID); err != nil && eventCtx.Err() == nil {
-				eventCtx.Logger().Warn("finish batch notice", "error", err)
-			}
-		}
 	}
 }
 
@@ -306,22 +265,22 @@ func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data 
 }
 
 func (p *PostgresEventBus) CreateNotice(classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, target SignalTarget) (string, error) {
-	return p.CreateNoticeWithID(uuid.NewString(), classId, eventName, data, status, eventDomain, nil, target)
+	return p.CreateNoticeWithID(uuid.NewString(), classId, eventName, data, status, eventDomain, target)
 }
 
 func (p *PostgresEventBus) CreateNoticeWithParent(classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
-	return p.CreateNoticeWithID(uuid.NewString(), classId, eventName, data, status, eventDomain, parentId, target)
+	return p.createNotice(uuid.NewString(), classId, eventName, data, status, eventDomain, parentId, target)
 }
 
 // CreateNoticeWithID publishes a notice using a caller-allocated event ID.
-func (p *PostgresEventBus) CreateNoticeWithID(id string, classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
+func (p *PostgresEventBus) CreateNoticeWithID(id string, classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, target SignalTarget) (string, error) {
+	return p.createNotice(id, classId, eventName, data, status, eventDomain, nil, target)
+}
+
+func (p *PostgresEventBus) createNotice(id string, classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
 	illTransactionID, patronRequestID := getIllTransactionAndPatronRequestId(classId, eventDomain)
 	return id, p.repo.WithTxFunc(p.ctx, func(eventRepo EventRepo) error {
-		parent, err := batchParent(p.ctx, eventRepo, parentId)
-		if err != nil {
-			return err
-		}
-		_, err = eventRepo.SaveEvent(p.ctx, SaveEventParams{
+		_, err := eventRepo.SaveEvent(p.ctx, SaveEventParams{
 			ID:               id,
 			IllTransactionID: illTransactionID,
 			Timestamp:        getPgNow(),
@@ -335,18 +294,6 @@ func (p *PostgresEventBus) CreateNoticeWithID(id string, classId string, eventNa
 		})
 		if err != nil {
 			return err
-		}
-		if parent.ID != "" {
-			tx := eventRepo.(*PgEventRepo)
-			if err := tx.addBatchEvent(p.ctx, id, parent.ID, parent.WorkerEventID); err != nil {
-				return err
-			}
-			if target == SignalObservers {
-				// Observer-only notices do not reserve work for consumers.
-				if err := tx.queries.FinishBatchRunEvent(p.ctx, tx.Tx, id); err != nil {
-					return err
-				}
-			}
 		}
 		return eventRepo.Notify(p.ctx, id, SignalNoticeCreated, target)
 	})
@@ -390,7 +337,6 @@ func (p *PostgresEventBus) CompleteTask(eventId string, result *EventResult, sta
 
 func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId string, result *EventResult, status EventStatus, target SignalTarget) (Event, error) {
 	var event Event
-	var callbacks []func(common.ExtendedContext, Event)
 	err := p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
 		member, err := lockOwnedBatchEvent(ctx, eventRepo, eventId)
 		if err != nil {
@@ -412,12 +358,7 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		}
 		event.LastSignal = string(SignalTaskComplete)
 		if member.ID != "" {
-			if target == SignalConsumers || target == SignalAll {
-				callbacks = p.getHandlers(SignalTaskComplete, HandlerRoleConsumer, event.EventName)
-			}
-			if len(callbacks) == 0 {
-				event.LastSignal = ""
-			}
+			event.LastSignal = ""
 		}
 		event, err = eventRepo.SaveEvent(ctx, SaveEventParams(event))
 		if err != nil {
@@ -426,27 +367,15 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		if member.ID == "" {
 			return eventRepo.Notify(ctx, eventId, SignalTaskComplete, target)
 		}
-		if target == SignalObservers || target == SignalAll {
-			if err := eventRepo.Notify(ctx, eventId, SignalTaskComplete, SignalObservers); err != nil {
-				return err
-			}
+		if err := eventRepo.(*PgEventRepo).finishBatchEvent(ctx, eventId, member); err != nil {
+			return err
 		}
-		if len(callbacks) == 0 {
-			return eventRepo.(*PgEventRepo).finishBatchEvent(ctx, eventId, member)
+		if target == SignalObservers || target == SignalAll {
+			return eventRepo.Notify(ctx, eventId, SignalTaskComplete, SignalObservers)
 		}
 		return nil
 	})
-	if err != nil || len(callbacks) == 0 {
-		return event, err
-	}
-	// The terminal result is visible to completion handlers. Keep membership
-	// open until they have attached any successor work.
-	triggerHandlers(ctx, event, callbacks, SignalTaskComplete)
-	if err := p.finishBatchEvent(ctx, eventId); err != nil {
-		return event, err
-	}
-	event.LastSignal = ""
-	return event, nil
+	return event, err
 }
 
 func (p *PostgresEventBus) HandleEventCreated(eventName EventName, role HandlerRole, f func(ctx common.ExtendedContext, event Event)) {

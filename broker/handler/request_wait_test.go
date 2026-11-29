@@ -64,7 +64,7 @@ type immediateNoticeBus struct {
 	publish func(string) error
 }
 
-func (b immediateNoticeBus) CreateNoticeWithID(eventID, _ string, _ events.EventName, _ events.EventData, _ events.EventStatus, _ events.EventDomain, _ *string, _ events.SignalTarget) (string, error) {
+func (b immediateNoticeBus) CreateNoticeWithID(eventID, _ string, _ events.EventName, _ events.EventData, _ events.EventStatus, _ events.EventDomain, _ events.SignalTarget) (string, error) {
 	return eventID, b.publish(eventID)
 }
 
@@ -112,7 +112,7 @@ func TestWaitForMessageConfirmationBeforePublishReturns(t *testing.T) {
 						assert.ErrorContains(t, err, "not found")
 						return nil
 					}}
-					assert.NoError(t, waitForMessageConfirmation(ctx, bus, "transaction", name, events.EventData{}, recorder, nil))
+					assert.NoError(t, waitForMessageConfirmation(ctx, bus, "transaction", name, events.EventData{}, recorder))
 					assert.Equal(t, 200, recorder.Code)
 					assert.Contains(t, recorder.Body.String(), "MessageConfirmation")
 				}()
@@ -135,7 +135,7 @@ func TestWaitForMessageConfirmationPublishFailure(t *testing.T) {
 		assert.True(t, waitingReqs.contains(id))
 		return publishErr
 	}}
-	err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, httptest.NewRecorder(), nil)
+	err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, httptest.NewRecorder())
 	require.ErrorIs(t, err, publishErr)
 	assert.False(t, waitingReqs.contains(eventID), "failed publication must not leave a waiter")
 }
@@ -149,7 +149,7 @@ func TestWaitForMessageConfirmationCancellation(t *testing.T) {
 		return nil
 	}}
 	recorder := httptest.NewRecorder()
-	err := waitForMessageConfirmation(common.CreateExtCtxWithArgs(ctx, nil), bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, recorder, nil)
+	err := waitForMessageConfirmation(common.CreateExtCtxWithArgs(ctx, nil), bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, recorder)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.False(t, waitingReqs.contains(eventID))
 	assert.Empty(t, recorder.Body.String())
@@ -170,7 +170,7 @@ func TestWaitForMessageConfirmationAllowsSlowResponse(t *testing.T) {
 			return nil
 		}}
 		recorder := httptest.NewRecorder()
-		err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, recorder, nil)
+		err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, recorder)
 		require.NoError(t, err)
 		assert.Contains(t, recorder.Body.String(), "MessageConfirmation")
 	})
@@ -229,7 +229,7 @@ func TestConfirmationBudgetBoundsNoticePublication(t *testing.T) {
 		defer cancel()
 		ctx := common.CreateExtCtxWithArgs(parent, nil)
 		bus := events.NewPostgresEventBus(waitingNoticeRepo{}, "")
-		err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, httptest.NewRecorder(), nil)
+		err := waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, httptest.NewRecorder())
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Equal(t, 3*time.Second, time.Since(start))
 	})

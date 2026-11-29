@@ -188,29 +188,8 @@ func (p *PostgresEventBus) runBatchWorker(work context.Context, event Event, ini
 
 	handlers := p.getHandlers(SignalTaskCreated, HandlerRoleConsumer, event.EventName)
 	triggerHandlers(workerCtx, event, handlers, SignalTaskCreated)
-	if db, ok := p.repo.(*PgEventRepo); ok {
-		db.waitForBatchDependents(workerCtx, event.ID, min(time.Second, leaseDuration/3))
-	}
 	cancel()
 	<-renewDone
-}
-
-// A completed worker can still own notified descendants. An interrupted
-// worker leaves its lease to expire even if descendants remain.
-func (r *PgEventRepo) waitForBatchDependents(ctx common.ExtendedContext, id string, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		pending, err := r.queries.HasFinishedBatchWorkerDependents(ctx, r.Pool, id)
-		if err == nil && !pending {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 func (r *PgEventRepo) renewBatchWorkerLease(ctx context.Context, eventID string, lease time.Duration) (time.Time, error) {
@@ -222,69 +201,6 @@ func (r *PgEventRepo) renewBatchWorkerLease(ctx context.Context, eventID string,
 		return time.Time{}, err
 	}
 	return start.Add(renewed.LeaseExpiresAt.Time.Sub(renewed.DatabaseNow.Time)), nil
-}
-
-func (p *PostgresEventBus) delegatedBatchContext(ctx common.ExtendedContext, eventID string) (common.ExtendedContext, context.CancelFunc, error) {
-	db, ok := p.repo.(*PgEventRepo)
-	if !ok {
-		return ctx, nil, repo.ErrBatchLeaseLost
-	}
-	start := time.Now()
-	lease, err := db.queries.GetActiveBatchWorkerLease(ctx, db.Pool, eventID)
-	if err != nil {
-		return ctx, nil, err
-	}
-	initial := start.Add(lease.LeaseExpiresAt.Time.Sub(lease.DatabaseNow.Time))
-	if time.Until(initial) <= 0 {
-		return ctx, nil, pgx.ErrNoRows
-	}
-	watchCtx, cancel := context.WithCancel(ctx)
-	var deadline atomic.Value
-	deadline.Store(initial)
-	lastConfirmedDeadline := func() time.Time { return deadline.Load().(time.Time) }
-	delegated := repo.WithBatchWorker(p.batchContext(watchCtx, ctx.LoggerArgs().EventId), eventID, lastConfirmedDeadline)
-	go func() {
-		defer cancel()
-		// A delegate may be on another replica. Only its owner renews the lease.
-		confirmedExpiry := lease.LeaseExpiresAt.Time
-		refreshDelay := func(remaining time.Duration) time.Duration {
-			return max(10*time.Millisecond, min(time.Second, remaining/3))
-		}
-		delay := refreshDelay(time.Until(initial))
-		for {
-			expires := lastConfirmedDeadline()
-			timer := time.NewTimer(min(delay, time.Until(expires)))
-			select {
-			case <-watchCtx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-			if watchCtx.Err() != nil || time.Until(expires) <= 0 {
-				return
-			}
-			start := time.Now()
-			refreshCtx, stop := context.WithDeadline(watchCtx, expires)
-			current, err := db.queries.GetActiveBatchWorkerLease(refreshCtx, db.Pool, eventID)
-			stop()
-			if watchCtx.Err() != nil || time.Until(expires) <= 0 || errors.Is(err, pgx.ErrNoRows) {
-				return
-			}
-			if err != nil {
-				delegated.Logger().Debug("refresh delegated batch lease", "error", err)
-				continue
-			}
-			if !current.LeaseExpiresAt.Time.Equal(confirmedExpiry) {
-				confirmedExpiry = current.LeaseExpiresAt.Time
-				updated := start.Add(confirmedExpiry.Sub(current.DatabaseNow.Time))
-				// An unchanged database expiry would only move the local
-				// estimate as connection latency changes.
-				deadline.Store(updated)
-				delay = refreshDelay(time.Until(updated))
-			}
-		}
-	}()
-	return delegated, cancel, nil
 }
 
 func batchInterval(duration time.Duration) pgtype.Interval {
@@ -439,21 +355,6 @@ func lockOwnedBatchEvent(ctx common.ExtendedContext, eventRepo EventRepo, id str
 		return member, repo.ErrBatchLeaseLost
 	}
 	return member, tx.lockBatchWorker(ctx, member.WorkerEventID)
-}
-
-func (p *PostgresEventBus) finishBatchEvent(ctx common.ExtendedContext, id string) error {
-	return p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
-		member, err := lockOwnedBatchEvent(ctx, eventRepo, id)
-		if err != nil || member.ID == "" {
-			return err
-		}
-		// Completion callbacks are invoked directly for batch tasks, so
-		// clear their pending signal before releasing the reservation.
-		if _, err := eventRepo.ClaimEventForSignal(ctx, id, SignalTaskComplete); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		return eventRepo.(*PgEventRepo).finishBatchEvent(ctx, id, member)
-	})
 }
 
 func (r *PgEventRepo) finishBatchEvent(ctx common.ExtendedContext, id string, member lockedBatchEvent) error {

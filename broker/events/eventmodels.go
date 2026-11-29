@@ -95,9 +95,7 @@ const (
 
 type EventData struct {
 	CommonEventData
-	// BatchWorkerID identifies the owner of a notice written by an older broker.
-	BatchWorkerID string         `json:"batchWorkerId,omitempty"`
-	CustomData    map[string]any `json:"customData,omitempty"`
+	CustomData map[string]any `json:"customData,omitempty"`
 }
 
 type CommonEventData struct {

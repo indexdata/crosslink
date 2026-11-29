@@ -22,13 +22,6 @@ WHERE event_name = $1;
 SELECT sqlc.embed(event) FROM event
 WHERE id = $1 LIMIT 1;
 
--- name: GetEventForCreationSignal :one
-SELECT sqlc.embed(event), COALESCE(member.worker_event_id, '')::text AS worker_event_id,
-       COALESCE(member.finished, FALSE)::boolean AS batch_member_finished
-FROM event
-LEFT JOIN batch_action_run_event AS member ON member.event_id = event.id
-WHERE event.id = $1;
-
 -- name: GetEventForUpdate :one
 SELECT sqlc.embed(event) FROM event
 WHERE id = $1
@@ -218,21 +211,6 @@ SET lease_expires_at = LEAST(clock_timestamp() + sqlc.arg(lease_duration)::inter
 WHERE event_id = sqlc.arg(event_id)::text AND lease_expires_at > clock_timestamp()
 RETURNING lease_expires_at, clock_timestamp()::timestamptz AS database_now;
 
--- name: HasFinishedBatchWorkerDependents :one
-SELECT EXISTS (
-    SELECT 1 FROM batch_action_run_event AS worker
-    WHERE worker.event_id = $1 AND worker.finished AND worker.lease_expires_at IS NOT NULL
-      AND EXISTS (
-          SELECT 1 FROM batch_action_run_event AS child
-          WHERE child.worker_event_id = worker.event_id AND NOT child.finished
-      )
-);
-
--- name: GetActiveBatchWorkerLease :one
-SELECT lease_expires_at, clock_timestamp()::timestamptz AS database_now
-FROM batch_action_run_event
-WHERE event_id = $1 AND lease_expires_at > clock_timestamp();
-
 -- name: GetInterruptedBatchWorkers :many
 (
     SELECT worker.event_id AS worker_id, worker.run_id
@@ -244,8 +222,7 @@ WHERE event_id = $1 AND lease_expires_at > clock_timestamp();
 )
 UNION ALL
 (
-    -- A patron request deletion can cascade to a worker event before its
-    -- delegated protocol tasks (which live in the ILL transaction domain).
+    -- A patron request deletion can cascade to a worker event before its children.
     SELECT DISTINCT child.worker_event_id AS worker_id, child.run_id
     FROM batch_action_run_event child
     WHERE NOT child.finished AND child.worker_event_id <> child.event_id
@@ -261,7 +238,7 @@ WHERE event_id = $1 AND lease_expires_at <= clock_timestamp()
 FOR UPDATE SKIP LOCKED;
 
 -- name: FinishAbandonedWorkerEvents :exec
--- Recovery clears pending signals without invoking protocol completion handlers.
+-- Recovery clears pending signals without publishing task completion.
 WITH abandoned AS (
     UPDATE batch_action_run_event
     SET finished = TRUE, ready_at = NULL
@@ -322,23 +299,12 @@ WITH expired AS (
     ORDER BY expiry.expires_at, expiry.event_id
     LIMIT sqlc.arg(batch_limit)::int
     FOR UPDATE OF event SKIP LOCKED
-), retired AS (
-    UPDATE event
-    SET event_status = 'ERROR', last_signal = '',
-        result_data = '{"eventError":{"Message":"ISO 18626 confirmation expired","Cause":"The request waiter could no longer receive this confirmation."}}'
-    FROM expired
-    WHERE event.id = expired.id
-    RETURNING event.id
-), batch_members AS (
-    -- Skip a membership row if batch recovery already owns it.
-    SELECT member.event_id FROM batch_action_run_event AS member
-    JOIN retired ON retired.id = member.event_id
-    FOR UPDATE OF member SKIP LOCKED
 )
-UPDATE batch_action_run_event
-SET finished = TRUE, ready_at = NULL
-FROM batch_members
-WHERE batch_action_run_event.event_id = batch_members.event_id;
+UPDATE event
+SET event_status = 'ERROR', last_signal = '',
+    result_data = '{"eventError":{"Message":"ISO 18626 confirmation expired","Cause":"The request waiter could no longer receive this confirmation."}}'
+FROM expired
+WHERE event.id = expired.id;
 
 -- name: UpdateEventLifecycle :one
 UPDATE event SET last_signal = $3, event_status = $2

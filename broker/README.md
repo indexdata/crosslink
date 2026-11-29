@@ -527,10 +527,10 @@ PostgreSQL and the operation has no external side effects. Scheduled
 occurrences that conflict are skipped and logged with the blocking run ID
 and start time.
 
-Child tasks and notices inherit the run from their parent event. Queued tasks
-can take their own leases. Inline tasks and workflows that resume a waiter on
-another replica share the originating worker's lease. The run stays active
-through completion callbacks and until all linked work is finished.
+A batch run tracks the batch task, the background actions it queues, and the
+inline actions they create. Queued tasks take their own leases, and inline
+actions share their worker's lease. ISO 18626 workflows and notices run
+independently.
 
 After a worker stops renewing its lease, a broker records unfinished tasks as
 `ERROR` without publishing completion signals. Batch-action history shows the

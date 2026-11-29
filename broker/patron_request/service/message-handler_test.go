@@ -24,7 +24,7 @@ import (
 func TestHandleMessageNoMessage(t *testing.T) {
 	handler := CreatePatronRequestMessageHandler(*new(pr_db.PrRepo), *new(events.EventRepo), *new(ill_db.IllRepo), *new(events.EventBus))
 
-	mes, err := handler.HandleMessage(appCtx, nil, nil, nil)
+	mes, err := handler.HandleMessage(appCtx, nil, nil)
 
 	assert.Nil(t, mes)
 	assert.Equal(t, "cannot process nil message", err.Error())
@@ -42,7 +42,7 @@ func TestHandleMessageFetchPRError(t *testing.T) {
 			RequestingAgencyRequestId: patronRequestId,
 		},
 	}
-	mes, err := handler.HandleMessage(appCtx, message, nil, nil)
+	mes, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.Nil(t, mes)
 	assert.Equal(t, "db error", err.Error())
@@ -61,7 +61,7 @@ func TestHandleMessageFetchEventError(t *testing.T) {
 			RequestingAgencyRequestId: patronRequestId,
 		},
 	}
-	mes, err := handler.HandleMessage(appCtx, message, nil, nil)
+	mes, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.Nil(t, mes)
 	assert.Equal(t, "event bus error", err.Error())
@@ -92,7 +92,7 @@ func TestHandleMessageRequestCreatesTaskForCreatedPatronRequest(t *testing.T) {
 	}
 	patronPattern := "local-%v"
 	recipientPeer := &ill_db.Peer{CustomData: dirapi.Entry{IllConfig: &dirapi.IllConfig{SupplierPatronPattern: &patronPattern}}}
-	resp, err := handler.HandleMessage(appCtx, message, recipientPeer, nil)
+	resp, err := handler.HandleMessage(appCtx, message, recipientPeer)
 
 	assert.NoError(t, err)
 	assert.Equal(t, iso18626.TypeMessageStatusOK, resp.RequestConfirmation.ConfirmationHeader.MessageStatus)
@@ -130,14 +130,14 @@ func TestHandleMessageRequestCreatesTaskBeforeAutoActions(t *testing.T) {
 			RequestingAgencyRequestId: "req-id-1",
 		},
 	}
-	_, err := handler.HandleMessage(appCtx, message, nil, nil)
+	_, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.NoError(t, err)
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:REQ1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestHandleMessageSupplyingAgencyCreatesTaskBeforeAutoActions(t *testing.T) 
 		},
 		StatusInfo: iso18626.StatusInfo{Status: iso18626.TypeStatusWillSupply},
 	}
-	resp, err := handler.HandleMessage(appCtx, message, nil, nil)
+	resp, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.NoError(t, err)
 	assert.Equal(t, iso18626.TypeMessageStatusOK, resp.SupplyingAgencyMessageConfirmation.ConfirmationHeader.MessageStatus)
@@ -182,8 +182,8 @@ func TestHandleMessageSupplyingAgencyCreatesTaskBeforeAutoActions(t *testing.T) 
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:SUP1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -216,7 +216,7 @@ func TestHandleMessageRequestingAgencyCreatesTaskBeforeAutoActions(t *testing.T)
 		},
 		Action: iso18626.TypeActionReceived,
 	}
-	resp, err := handler.HandleMessage(appCtx, message, nil, nil)
+	resp, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.NoError(t, err)
 	assert.Equal(t, iso18626.TypeMessageStatusOK, resp.RequestingAgencyMessageConfirmation.ConfirmationHeader.MessageStatus)
@@ -225,8 +225,8 @@ func TestHandleMessageRequestingAgencyCreatesTaskBeforeAutoActions(t *testing.T)
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:REQ1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -250,7 +250,7 @@ func TestHandleMessageSupplyingAgencyTaskResultIncludesOutgoingAndNoErrorOnSucce
 		},
 		StatusInfo: iso18626.StatusInfo{Status: iso18626.TypeStatusWillSupply},
 	}
-	resp, err := handler.HandleMessage(appCtx, message, nil, nil)
+	resp, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.NoError(t, err)
 	assert.NotNil(t, resp)
@@ -278,7 +278,7 @@ func TestHandleMessageRequestingAgencyTaskResultIncludesOutgoingAndErrorOnFailur
 			SupplyingAgencyRequestId: "lender-pr-id-2",
 		},
 	}
-	resp, err := handler.HandleMessage(appCtx, message, nil, nil)
+	resp, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.Error(t, err)
 	assert.NotNil(t, resp)
@@ -318,7 +318,7 @@ func TestHandleMessageDuplicateRequestCreatesTaskOnExistingPatronRequest(t *test
 			RequestingAgencyRequestId: "req-id-1",
 		},
 	}
-	resp, err := handler.HandleMessage(appCtx, message, nil, nil)
+	resp, err := handler.HandleMessage(appCtx, message, nil)
 
 	if assert.Error(t, err) {
 		assert.Equal(t, "duplicate request: there is already a request with this id req-id-1", err.Error())
@@ -357,7 +357,7 @@ func TestHandleMessageRequestTaskStatusUsesHandlerStatusWhenAutoActionFails(t *t
 			RequestingAgencyRequestId: "req-id-1",
 		},
 	}
-	_, err := handler.HandleMessage(appCtx, message, nil, nil)
+	_, err := handler.HandleMessage(appCtx, message, nil)
 
 	assert.Error(t, err)
 	if assert.NotEmpty(t, mockEventBus.processedTaskEvents) {
@@ -1143,18 +1143,18 @@ func (r *MockIllRepo) GetCachedPeersBySymbols(ctx common.ExtendedContext, symbol
 }
 
 type MockAutoActionRunner struct {
-	err               error
-	callCount         int
-	lastPr            pr_db.PatronRequest
-	lastParentEventID *string
-	lastUser          string
-	onRun             func(pr_db.PatronRequest)
+	err          error
+	callCount    int
+	lastPr       pr_db.PatronRequest
+	lastParentID *string
+	lastUser     string
+	onRun        func(pr_db.PatronRequest)
 }
 
 func (m *MockAutoActionRunner) RunAutoActionsOnStateEntry(ctx common.ExtendedContext, pr pr_db.PatronRequest, parentEventID *string, user string) error {
 	m.callCount++
 	m.lastPr = pr
-	m.lastParentEventID = parentEventID
+	m.lastParentID = parentEventID
 	m.lastUser = user
 	if m.onRun != nil {
 		m.onRun(pr)
@@ -2138,7 +2138,7 @@ func TestHandleSuccessorRequestLinksSupplyRequests(t *testing.T) {
 						// Exercise the valid default-New representation without requestType.
 						message.Request.ServiceInfo.RequestType = nil
 					}
-					response, err := handler.HandleMessage(appCtx, message, nil, nil)
+					response, err := handler.HandleMessage(appCtx, message, nil)
 					if tc.wantErr {
 						require.Error(t, err)
 					} else {
