@@ -1,0 +1,1 @@
+DROP INDEX closures_entry_start_date_idx;

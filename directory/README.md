@@ -378,6 +378,12 @@ read. The policy is declared in [api.yaml](api.yaml) with these extensions on
 - `x-merge-unit`: fields that are always taken from the same entry.
 - `x-off-value`: a stored value meaning "off"; it blocks inheritance and is
   omitted from merged reads.
+- `x-inherit-lists`: how an array combines with its ancestors' arrays. `hide`
+  (the default) takes the nearest stored array, so a stored `[]` blocks
+  inheritance. `merge` lists the items of every entry up to the inheritance root,
+  ancestors first, dropping exact duplicates; `[]` and `null` add nothing, and an
+  entry cannot decline an inherited item. `merge` cannot be combined with
+  `x-merge-unit` or `x-off-value`, or used on protected fields.
 
 A field without its own annotation uses its container's. Directory compiles the
 annotations at startup and stops if they are invalid.
@@ -394,6 +400,7 @@ annotations at startup and stops if they are invalid.
 | `illConfig.loadBalancingPolicy` | never | Consortium |
 | `holdingsPolicy` | Institution | Institution |
 | `discoveryConfig` | Consortium | Consortium |
+| `closures` (merged) | Consortium | — (managed through `/closures`) |
 
 So institutions inherit the consortium's ILL policy (except its ISO18626 peer,
 pickup flag and load-balancing policy), and branches inherit their institution's
@@ -414,7 +421,24 @@ the NCIP connection (`lmsConfig.address`, `fromAgency`, `fromAgencyAuthenticatio
 (`iso18626Url`, `iso18626Vendor`), the catalog endpoint (`sru`, `zoom`), and the
 whole `holdingsPolicy`. Other fields, including whole `queryConfig`,
 `holdingsFormat` and `metadataFormat` objects, resolve on their own. Arrays are
-replaced, never combined.
+replaced unless they declare `x-inherit-lists: merge`; no configuration array
+does yet.
+
+Closures: an entry's `closures` are merged with those of its parent institution
+and consortium, then sorted by `startDate` (then `endDate` and ID). Each closure's
+`entry` names the entry that stores it. For example, a consortium with closures
+C1 and C2, an institution with C3 and C4 and a branch with C5 read as
+`[C1, C2]`, `[C1, C2, C3, C4]` and `[C1, C2, C3, C4, C5]`, in date order.
+`resolve-inherit=false` returns only the entry's own closures, and the
+`/closures` endpoints are unaffected by inheritance. Do not import a merged
+read: inherited closures would be copied into the entry.
+
+Closures are never filtered or paged in entry reads: every closure the entry
+and its ancestors store is returned, including closures that have already
+ended, so each consortium closure appears on every institution and branch in
+a merged list. Delete closures that are no longer needed to keep entry
+responses small. Only `closures` supports inheritance among the entry's own
+lists; annotating another entry list stops Directory at startup.
 
 Writes: create stores the supplied configuration; PATCH omission preserves a stored
 value. Imports replace the local configuration, so omitted optional fields remove

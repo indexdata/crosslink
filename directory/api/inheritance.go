@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -46,8 +48,9 @@ func loadAncestors(ctx context.Context, queries *db.Queries, entries []Entry) (m
 	return ancestors, nil
 }
 
-// resolveInheritance replaces each entry's configuration containers with
-// their merged view. configs holds each entry's stored containers.
+// resolveInheritance replaces each entry's configuration containers and
+// annotated lists, such as closures, with their merged view. configs holds
+// each entry's stored containers.
 //
 // A protected value stored on an ancestor is resolved as "" unless the caller
 // may see sensitive data on that ancestor. The caller must still sanitize each
@@ -60,11 +63,22 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 	if err != nil {
 		return err
 	}
+	closurePolicy, inheritClosures := a.inheritance.List(policy.ListClosures)
+	var ancestorClosures map[uuid.UUID][]Closure
+	if inheritClosures {
+		if ancestorClosures, err = loadClosures(ctx, queries, ancestors); err != nil {
+			return err
+		}
+	}
 	for i := range entries {
 		entry := &entries[i]
 		chain := []policy.Level{{Tenant: entry.Tenant, Configs: configs[i]}}
 		if entry.Type != nil {
 			chain[0].Type = string(*entry.Type)
+		}
+		var closures [][]Closure
+		if inheritClosures {
+			closures = append(closures, derefOrDefault(entry.Closures, nil))
 		}
 		for parent := entry.Parent; parent != nil && len(chain) <= maxAncestorDepth; {
 			ancestor, ok := ancestors[*parent]
@@ -77,7 +91,15 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 				Configs: ancestor.Configs,
 				Redact:  !canSeeSensitiveEntry(authData, ancestor.Tenant),
 			})
+			if inheritClosures {
+				closures = append(closures, ancestorClosures[ancestor.ID])
+			}
 			parent = ancestor.Parent
+		}
+		if inheritClosures {
+			if entry.Closures, err = resolveClosures(closurePolicy, chain, closures); err != nil {
+				return fmt.Errorf("resolve closures of entry %s: %w", entry.Id, err)
+			}
 		}
 		resolved, err := a.inheritance.Resolve(chain)
 		if err != nil {
@@ -88,6 +110,68 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 		}
 	}
 	return nil
+}
+
+// loadClosures loads the closures stored on the ancestors, keyed by entry,
+// with one query.
+func loadClosures(ctx context.Context, queries *db.Queries, ancestors map[uuid.UUID]db.Entry) (map[uuid.UUID][]Closure, error) {
+	if len(ancestors) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(ancestors))
+	for id := range ancestors {
+		ids = append(ids, id)
+	}
+	rows, err := queries.ListClosuresByEntries(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load ancestor closures: %w", err)
+	}
+	closures := map[uuid.UUID][]Closure{}
+	for _, row := range rows {
+		closures[row.Entry] = append(closures[row.Entry], closureFromRow(row))
+	}
+	return closures, nil
+}
+
+// resolveClosures merges the closures stored along chain, as the closures
+// policy directs, and sorts them by start date, end date and ID. levels holds
+// each chain level's own closures. An entry without closures stores none, so
+// empty levels are passed as nil.
+func resolveClosures(field policy.Field, chain []policy.Level, levels [][]Closure) (*[]Closure, error) {
+	types := make([]string, len(chain))
+	for i, level := range chain {
+		types[i] = level.Type
+		if len(levels[i]) == 0 {
+			levels[i] = nil
+		}
+	}
+	resolved, err := policy.ResolveList(field, types, levels)
+	if err != nil {
+		return nil, err
+	}
+	if len(resolved) == 0 {
+		// Omit empty arrays, as for stored closures.
+		return nil, nil
+	}
+	// The resolved slice may be an ancestor's, shared with other entries.
+	merged := slices.Clone(resolved)
+	slices.SortStableFunc(merged, func(a, b Closure) int {
+		if c := a.StartDate.Compare(b.StartDate.Time); c != 0 {
+			return c
+		}
+		if c := a.EndDate.Compare(b.EndDate.Time); c != 0 {
+			return c
+		}
+		return strings.Compare(idString(a.Id), idString(b.Id))
+	})
+	return &merged, nil
+}
+
+func idString(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
 }
 
 // applyConfigs replaces the entry's configuration, clearing any container
