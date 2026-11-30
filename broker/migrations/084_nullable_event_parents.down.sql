@@ -31,6 +31,9 @@ WHERE bundle->'illTransactionEvents' @> '[{"ill_transaction_id":null}]'
 
 DROP FUNCTION pg_temp.rewrite_archive_event_parents(JSONB);
 
+ALTER TABLE ill_transaction DROP CONSTRAINT ill_transaction_reserved_event_parent_id;
+ALTER TABLE patron_request DROP CONSTRAINT patron_request_reserved_event_parent_id;
+
 INSERT INTO ill_transaction (id, timestamp, ill_transaction_data)
 VALUES ('00000000-0000-0000-0000-000000000001', now(), '{}');
 INSERT INTO patron_request (id, state, side)

@@ -486,8 +486,9 @@ Optionally, with `DB_MIGRATE` off, migrations can be performed separately and th
 
 ### Upgrading across migration 084
 
-Migration 084 replaces synthetic event parent IDs with SQL `NULL`. Broker
-versions on either side of the migration require their matching schema.
+Migration 084 replaces synthetic event parent IDs with SQL `NULL`. The former
+placeholder IDs stay reserved so a downgrade can restore the placeholder rows.
+Broker versions on either side of the migration require their matching schema.
 Schedule a maintenance window for every broker that shares the affected
 database schema.
 

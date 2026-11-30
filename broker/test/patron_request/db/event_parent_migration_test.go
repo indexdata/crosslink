@@ -10,6 +10,7 @@ import (
 	"github.com/indexdata/crosslink/broker/app"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -165,6 +166,16 @@ func TestNullableEventParentsMigrationRoundTrip(t *testing.T) {
 	checkSchema(t, 0, true, false)
 	checkLiveParents(t, true)
 	checkArchiveParents(t, pgtype.Text{}, pgtype.Text{})
+
+	for _, attempt := range []struct{ id, insert string }{
+		{legacyIllID, `INSERT INTO ill_transaction (id,timestamp,ill_transaction_data) VALUES ($1,now(),'{}')`},
+		{legacyPrID, `INSERT INTO patron_request (id,state,side) VALUES ($1,'NEW','borrowing')`},
+	} {
+		_, err := pool.Exec(appCtx, attempt.insert, attempt.id)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr, "former parent ID %s must stay reserved for rollback", attempt.id)
+		require.Equal(t, "23514", pgErr.Code)
+	}
 
 	require.NoError(t, m.Steps(-1))
 	checkSchema(t, 2, false, true)

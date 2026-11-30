@@ -30,6 +30,9 @@ CREATE TABLE patron_request
     due_at TIMESTAMPTZ
 );
 
+ALTER TABLE patron_request ADD CONSTRAINT patron_request_reserved_event_parent_id
+    CHECK (id <> '00000000-0000-0000-0000-000000000002') NOT VALID;
+
 CREATE INDEX idx_pr_borrowing_archive_cursor
     ON patron_request (requester_symbol, created_at, id)
     WHERE side = 'borrowing' AND ill_request IS NOT NULL;

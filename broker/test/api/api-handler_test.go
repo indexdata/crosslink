@@ -415,7 +415,10 @@ func TestBrokerCRUD(t *testing.T) {
 
 	assert.Equal(t, 0, len(httpGetTrans(t, "/broker/ill_transactions", "", http.StatusBadRequest)))
 
-	assert.True(t, len(httpGetTrans(t, "/ill_transactions", "", http.StatusOK)) >= 2)
+	transactions := httpGetTrans(t, "/ill_transactions?cql="+url.QueryEscape("id="+illId), "", http.StatusOK)
+	if assert.Len(t, transactions, 1) {
+		assert.Equal(t, illId, transactions[0].Id)
+	}
 
 	body = httpGet(t, "/broker/ill_transactions?requester_req_id="+url.QueryEscape(reqReqId), "diku", http.StatusOK)
 	var resp oapi.IllTransactions

@@ -69,6 +69,13 @@ DROP TRIGGER prevent_synthetic_ill_transaction_delete ON ill_transaction;
 DROP TRIGGER prevent_synthetic_patron_request_delete ON patron_request;
 DROP FUNCTION prevent_synthetic_parent_delete();
 
+-- Reserve both IDs for downgrade. The deletes below remove the only rows
+-- that could violate these constraints, so no validation scans are needed.
+ALTER TABLE ill_transaction ADD CONSTRAINT ill_transaction_reserved_event_parent_id
+    CHECK (id <> '00000000-0000-0000-0000-000000000001') NOT VALID;
+ALTER TABLE patron_request ADD CONSTRAINT patron_request_reserved_event_parent_id
+    CHECK (id <> '00000000-0000-0000-0000-000000000002') NOT VALID;
+
 DELETE FROM ill_transaction WHERE id = '00000000-0000-0000-0000-000000000001';
 DELETE FROM patron_request WHERE id = '00000000-0000-0000-0000-000000000002';
 
