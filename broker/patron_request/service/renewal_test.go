@@ -54,7 +54,7 @@ func TestRenewalRoundTrip(t *testing.T) {
 						creator.On("GetAdapter", supplier.SupplierSymbol.String).Return(&lms.LmsAdapterManual{}, nil)
 						borrowSvc := CreatePatronRequestActionService(borrowRepo, new(IllRepoMock), new(MockEventBus), borrowSender, creator, nil, nil, nil)
 						renew := BorrowerActionRenew
-						event := events.Event{ID: "renew", PatronRequestID: borrower.ID, EventData: events.EventData{
+						event := events.Event{ID: "renew", PatronRequestID: pgtype.Text{String: borrower.ID, Valid: true}, EventData: events.EventData{
 							CommonEventData: events.CommonEventData{Action: &renew}, CustomData: map[string]any{"note": "please renew"},
 						}}
 						status, _ := borrowSvc.handleInvokeAction(appCtx, event)
@@ -83,7 +83,7 @@ func TestRenewalRoundTrip(t *testing.T) {
 						// A new service instance uses only the persisted pending state.
 						supplierSender := &MockIso18626Handler{failSupplyingAgencyMessage: true}
 						supplierSvc := CreatePatronRequestActionService(supplierRepo, new(IllRepoMock), new(MockEventBus), supplierSender, creator, nil, nil, nil)
-						decision := events.Event{ID: "decision", PatronRequestID: supplier.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
+						decision := events.Event{ID: "decision", PatronRequestID: pgtype.Text{String: supplier.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
 						status, _ = supplierSvc.handleInvokeAction(appCtx, decision)
 						require.NotEqual(t, events.EventStatusSuccess, status)
 						assert.Equal(t, BorrowerStateRenewalPending, supplierRepo.savedPr.State)
@@ -141,7 +141,7 @@ func TestRejectedLoanOverdueAndReturn(t *testing.T) {
 			creator.On("GetAdapter", supplier.SupplierSymbol.String).Return(&lms.LmsAdapterManual{}, nil)
 			svc := CreatePatronRequestActionService(supplierRepo, new(IllRepoMock), new(MockEventBus), sender, creator, nil, nil, nil)
 			action := LenderActionOverdue
-			event := events.Event{ID: "overdue", PatronRequestID: supplier.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
+			event := events.Event{ID: "overdue", PatronRequestID: pgtype.Text{String: supplier.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
 			sender.failSupplyingAgencyMessage = true
 			status, _ := svc.handleInvokeAction(appCtx, event)
 			require.NotEqual(t, events.EventStatusSuccess, status)

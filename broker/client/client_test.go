@@ -429,7 +429,7 @@ func TestPrependVendorInNote(t *testing.T) {
 func TestReadTransactionContextSuccess(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	client := CreateIso18626Client(new(events.PostgresEventBus), new(mocks.MockIllRepositorySuccess), *new(prservice.PatronRequestMessageHandler), 1, 0*time.Second)
-	event := events.Event{IllTransactionID: "1"}
+	event := events.Event{IllTransactionID: pgtype.Text{String: "1", Valid: true}}
 	trCtx, err := client.readTransactionContext(appCtx, event, true)
 	assert.NoError(t, err)
 	assert.NotNil(t, trCtx.transaction)
@@ -442,7 +442,7 @@ func TestReadTransactionContextSuccess(t *testing.T) {
 func TestReadTransactionContextError(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	client := CreateIso18626Client(new(events.PostgresEventBus), new(mocks.MockIllRepositoryError), *new(prservice.PatronRequestMessageHandler), 1, 0*time.Second)
-	event := events.Event{IllTransactionID: "1"}
+	event := events.Event{IllTransactionID: pgtype.Text{String: "1", Valid: true}}
 	trCtx, err := client.readTransactionContext(appCtx, event, true)
 	assert.Equal(t, FailedToReadTransaction+": DB error", err.Error())
 	assert.Nil(t, trCtx.transaction)
@@ -1254,7 +1254,7 @@ func TestSelectedItemBibliographicScopeSentOverISO(t *testing.T) {
 			repo := &selectedItemScopeRepo{scope: scope, url: server.URL}
 			client := CreateIso18626Client(new(events.PostgresEventBus), repo, *new(prservice.PatronRequestMessageHandler), 1<<20, 0)
 			ctx := common.CreateExtCtxWithArgs(context.Background(), nil)
-			status, result := client.createAndSendRequestOrRequestingAgencyMessage(ctx, events.Event{IllTransactionID: "ill"})
+			status, result := client.createAndSendRequestOrRequestingAgencyMessage(ctx, events.Event{IllTransactionID: pgtype.Text{String: "ill", Valid: true}})
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.Nil(t, result.EventError)
 			assert.NotNil(t, result.OutgoingMessage)

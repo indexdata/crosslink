@@ -48,7 +48,7 @@ func TestSendPatronRequestNotificationErrorEventProcess(t *testing.T) {
 func TestHandleInvokeNotificationParseError(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "1",
+		PatronRequestID: pgtype.Text{String: "1", Valid: true},
 		EventData:       events.EventData{},
 	}
 	service := CreatePatronRequestNotificationService(new(MockPrRepo), new(MockEventBus), new(MockIso18626Handler))
@@ -61,7 +61,7 @@ func TestHandleInvokeNotificationParseError(t *testing.T) {
 func TestHandleInvokeNotificationReadPrError(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "1",
+		PatronRequestID: pgtype.Text{String: "1", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	service := CreatePatronRequestNotificationService(new(MockPrRepo), new(MockEventBus), new(MockIso18626Handler))
@@ -74,7 +74,7 @@ func TestHandleInvokeNotificationReadPrError(t *testing.T) {
 func TestHandleInvokeNotificationReadNotificationError(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "2",
+		PatronRequestID: pgtype.Text{String: "2", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	mockPrRepo := new(MockPrRepo)
@@ -90,7 +90,7 @@ func TestHandleInvokeNotificationReadNotificationError(t *testing.T) {
 func TestHandleInvokeNotificationSuccess(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "2",
+		PatronRequestID: pgtype.Text{String: "2", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	mockPrRepo := new(MockPrRepo)
@@ -115,7 +115,7 @@ func TestHandleInvokeNotificationSuccess(t *testing.T) {
 func TestHandleInvokeNotificationMissingSymbol(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "2",
+		PatronRequestID: pgtype.Text{String: "2", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	mockPrRepo := new(MockPrRepo)
@@ -131,7 +131,7 @@ func TestHandleInvokeNotificationMissingSymbol(t *testing.T) {
 func TestHandleInvokeNotificationHttpErrorResponse(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "error",
+		PatronRequestID: pgtype.Text{String: "error", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	mockPrRepo := new(MockPrRepo)
@@ -147,7 +147,7 @@ func TestHandleInvokeNotificationHttpErrorResponse(t *testing.T) {
 func TestHandleInvokeNotificationHttpErrorResponseRequester(t *testing.T) {
 	notificationEvent := events.Event{
 		ID:              "event-1",
-		PatronRequestID: "error",
+		PatronRequestID: pgtype.Text{String: "error", Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Notification: &pr_db.Notification{ID: "n1"}}},
 	}
 	mockPrRepo := new(MockPrRepo)

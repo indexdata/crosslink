@@ -385,10 +385,6 @@ func (a *PatronRequestApiHandler) DeletePatronRequestsId(w http.ResponseWriter, 
 		logParams["side"] = string(*params.Side)
 	}
 	ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{Other: logParams})
-	if id == events.DEFAULT_PATRON_REQUEST_ID {
-		api.AddBadRequestError(ctx, w, errors.New("synthetic IDs cannot be deleted"))
-		return
-	}
 	tenant, err := a.tenantResolver.Resolve(ctx, r, params.Symbol)
 	if err != nil {
 		api.AddBadRequestError(ctx, w, err)
@@ -704,11 +700,10 @@ func (a *PatronRequestApiHandler) GetPatronRequestsIdActions(w http.ResponseWrit
 			Time:  time.Now(),
 			Valid: true,
 		},
-		EventType:        events.EventTypeTask,
-		EventName:        events.EventNameInvokeAction,
-		EventStatus:      events.EventStatusNew,
-		PatronRequestID:  pr.ID,
-		IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
+		EventType:       events.EventTypeTask,
+		EventName:       events.EventNameInvokeAction,
+		EventStatus:     events.EventStatusNew,
+		PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
 	})
 	available := err != nil && errors.Is(err, pgx.ErrNoRows)
 	actions := actionMapping.GetAllowedActionsForPatronRequest(*pr, available)
@@ -832,7 +827,7 @@ func (a *PatronRequestApiHandler) invokeActionAndWriteResponse(w http.ResponseWr
 	}
 	completedEvent, err := a.actionTaskProcessor.ProcessInvokeActionTask(ctx, events.Event{
 		ID:              eventId,
-		PatronRequestID: prID,
+		PatronRequestID: pgtype.Text{String: prID, Valid: true},
 		EventData:       data,
 	})
 	// Manual invoke-action requests are handled inline and return the completed task result.
@@ -871,11 +866,6 @@ func (a *PatronRequestApiHandler) GetPatronRequestsIdEvents(w http.ResponseWrite
 		logParams["side"] = string(*params.Side)
 	}
 	ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{Other: logParams})
-	if events.IsSyntheticID(id) {
-		api.AddBadRequestError(ctx, w, errors.New("synthetic IDs are not allowed for event lookup"))
-		return
-	}
-
 	tenant, err := a.tenantResolver.Resolve(ctx, r, params.Symbol)
 	if err != nil {
 		api.AddBadRequestError(ctx, w, err)
@@ -900,7 +890,7 @@ func (a *PatronRequestApiHandler) GetPatronRequestsIdEvents(w http.ResponseWrite
 
 	responseItems := make([]oapi.Event, 0, len(eventsList))
 	for _, event := range eventsList {
-		responseItems = append(responseItems, api.ToApiEvent(event, "", &event.PatronRequestID))
+		responseItems = append(responseItems, api.ToApiEvent(event, pgtype.Text{}, event.PatronRequestID))
 	}
 	resp := oapi.Events{Items: responseItems}
 	resp.About.Count = int64(len(responseItems))

@@ -123,7 +123,7 @@ func (m *PatronRequestMessageHandler) processPatronRequestMessageTask(
 	_, err = m.eventBus.ProcessTask(ctx, events.Event{
 		ID:              eventID,
 		EventName:       events.EventNamePatronRequestMessage,
-		PatronRequestID: prID,
+		PatronRequestID: pgtype.Text{String: prID, Valid: true},
 		EventData:       data,
 	}, events.SignalConsumers, func(taskCtx common.ExtendedContext, task events.Event) (events.EventStatus, *events.EventResult) {
 		result := &events.EventResult{

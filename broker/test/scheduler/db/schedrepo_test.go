@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var schedRepo sched_db.SchedRepo
@@ -55,17 +56,15 @@ func TestMain(m *testing.M) {
 func saveBatchEvent(t *testing.T, taskID string, name events.EventName, status events.EventStatus) {
 	t.Helper()
 	_, err := eventRepo.SaveEvent(appCtx, events.SaveEventParams{
-		ID:               uuid.NewString(),
-		Timestamp:        pgtype.Timestamp{Time: time.Now(), Valid: true},
-		IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
-		EventType:        events.EventTypeTask,
-		EventName:        name,
-		EventStatus:      status,
+		ID:          uuid.NewString(),
+		Timestamp:   pgtype.Timestamp{Time: time.Now(), Valid: true},
+		EventType:   events.EventTypeTask,
+		EventName:   name,
+		EventStatus: status,
 		EventData: events.EventData{CommonEventData: events.CommonEventData{
 			BatchActionData: &events.BatchActionData{TaskId: taskID},
 		}},
-		LastSignal:      string(events.SignalTaskCreated),
-		PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+		LastSignal: string(events.SignalTaskCreated),
 	})
 	assert.NoError(t, err)
 }
@@ -98,6 +97,52 @@ func TestBatchActionEventCleanup(t *testing.T) {
 	otherEvents, err := eventRepo.GetBatchActionEvents(appCtx, otherTaskID)
 	assert.NoError(t, err)
 	assert.Len(t, otherEvents, 1)
+}
+
+func TestBatchActionRetentionKeepsPatronRequestEvents(t *testing.T) {
+	taskID := uuid.NewString()
+	prID := uuid.NewString()
+	pool := schedRepo.(*sched_db.PgSchedRepo).Pool
+	_, err := pool.Exec(appCtx, `INSERT INTO patron_request (id,state,side) VALUES ($1,'NEW','borrowing')`, prID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, schedRepo.DeleteBatchActionEvents(appCtx, taskID))
+		_, err := pool.Exec(appCtx, `DELETE FROM patron_request WHERE id=$1`, prID)
+		require.NoError(t, err)
+	})
+
+	now := time.Now()
+	run := events.SaveEventParams{
+		ID: uuid.NewString(), Timestamp: pgtype.Timestamp{Time: now.Add(-time.Hour), Valid: true},
+		EventName: events.EventNameInvokeBatchAction, EventType: events.EventTypeTask,
+		EventStatus: events.EventStatusSuccess,
+		EventData: events.EventData{CommonEventData: events.CommonEventData{
+			BatchActionData: &events.BatchActionData{TaskId: taskID},
+		}},
+	}
+	old, err := eventRepo.SaveEvent(appCtx, run)
+	require.NoError(t, err)
+	run.ID = uuid.NewString()
+	run.Timestamp.Time = now
+	current, err := eventRepo.SaveEvent(appCtx, run)
+	require.NoError(t, err)
+	child := run
+	child.ID = uuid.NewString()
+	child.EventName = events.EventNameInvokeBackgroundAction
+	child.ParentID = pgtype.Text{String: old.ID, Valid: true}
+	child.PatronRequestID = pgtype.Text{String: prID, Valid: true}
+	_, err = eventRepo.SaveEvent(appCtx, child)
+	require.NoError(t, err)
+
+	require.NoError(t, schedRepo.DeleteOldBatchActionRunEvents(appCtx, current.ID, taskID, 0))
+	_, err = eventRepo.GetEvent(appCtx, old.ID)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	_, err = eventRepo.GetEvent(appCtx, current.ID)
+	require.NoError(t, err)
+	remaining, err := eventRepo.GetEvent(appCtx, child.ID)
+	require.NoError(t, err)
+	require.Equal(t, child.PatronRequestID, remaining.PatronRequestID)
+	require.False(t, remaining.ParentID.Valid)
 }
 
 func TestDeleteBatchActionEventsRollsBack(t *testing.T) {

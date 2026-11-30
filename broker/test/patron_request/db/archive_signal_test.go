@@ -74,8 +74,8 @@ func TestArchiveRequestSkipsPendingSignal(t *testing.T) {
 					eventID = f.lendingEvent
 				case "related-request":
 					eventID = f.lendingEvent
-					_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=$2,event_name=$3 WHERE id=$1`,
-						eventID, events.DEFAULT_ILL_TRANSACTION_ID, events.EventNameSendNotification)
+					_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=NULL,event_name=$2 WHERE id=$1`,
+						eventID, events.EventNameSendNotification)
 					require.NoError(t, err)
 				}
 				if side == "lending" {
@@ -116,8 +116,8 @@ func TestArchiveRequestRechecksPendingSignalAfterEventLock(t *testing.T) {
 			request, owner, eventID := archiveFixtureRequest(f.borrowingArchiveFixture), f.owner, f.transactionEvent
 			if tc.scope == "related-request" {
 				eventID = f.lendingEvent
-				_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=$2,event_name=$3 WHERE id=$1`,
-					eventID, events.DEFAULT_ILL_TRANSACTION_ID, events.EventNameSendNotification)
+				_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=NULL,event_name=$2 WHERE id=$1`,
+					eventID, events.EventNameSendNotification)
 				require.NoError(t, err)
 			}
 			if side == "lending" {

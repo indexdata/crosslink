@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -73,6 +72,9 @@ func TestArchiveIllTransactionBundleAndLendingPreservation(t *testing.T) {
 			} else {
 				require.Contains(t, string(raw), "Jane supplier note")
 				require.Contains(t, string(raw), f.transactionEvent)
+				entry := bundle["illTransactionEvents"].([]any)[0].(map[string]any)
+				require.Contains(t, entry, "patron_request_id")
+				require.Nil(t, entry["patron_request_id"])
 			}
 			var count int
 			for _, table := range []string{"ill_transaction", "located_supplier", "event"} {
@@ -85,9 +87,9 @@ func TestArchiveIllTransactionBundleAndLendingPreservation(t *testing.T) {
 			}
 			require.NoError(t, repo.Pool.QueryRow(appCtx, `SELECT count(*) FROM patron_request WHERE id=$1`, f.lending).Scan(&count))
 			require.Equal(t, 1, count)
-			var transactionID string
+			var transactionID pgtype.Text
 			require.NoError(t, repo.Pool.QueryRow(appCtx, `SELECT ill_transaction_id FROM event WHERE id=$1`, f.lendingEvent).Scan(&transactionID))
-			require.Equal(t, events.DEFAULT_ILL_TRANSACTION_ID, transactionID)
+			require.False(t, transactionID.Valid)
 			stored, err = repo.ArchiveIllTransaction(appCtx, candidate, f.owner, time.Now(), anonymous)
 			require.NoError(t, err)
 			require.False(t, stored)
@@ -150,7 +152,7 @@ func TestArchiveIllTransactionSkipsPendingSignals(t *testing.T) {
 					eventID = f.lendingEvent
 				}
 				if scope == "related lending" {
-					_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=$2 WHERE id=$1`, eventID, events.DEFAULT_ILL_TRANSACTION_ID)
+					_, err := repo.Pool.Exec(appCtx, `UPDATE event SET ill_transaction_id=NULL WHERE id=$1`, eventID)
 					require.NoError(t, err)
 				}
 				_, err := repo.Pool.Exec(appCtx, `UPDATE event SET last_signal=$2 WHERE id=$1`, eventID, signal)
@@ -176,7 +178,7 @@ func TestExpiredConfirmationTasksUnblockIllTransactionArchiving(t *testing.T) {
 		t.Helper()
 		id := uuid.NewString()
 		_, err := eventRepo.SaveEvent(appCtx, events.SaveEventParams{
-			ID: id, IllTransactionID: f.transaction, PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+			ID: id, IllTransactionID: pgtype.Text{String: f.transaction, Valid: true},
 			EventType: events.EventTypeTask, EventName: name, EventStatus: status, LastSignal: string(signal),
 			// Expiry must use the database's creation time rather than this audit timestamp.
 			Timestamp: pgtype.Timestamp{Time: time.Now().Add(-time.Hour), Valid: true},
@@ -439,27 +441,19 @@ func TestArchiveIllTransactionBlocksConcurrentRequestLink(t *testing.T) {
 }
 
 func TestArchiveIllTransactionMigrationRoundTrip(t *testing.T) {
-	pool := prRepo.(*pr_db.PgPrRepo).Pool
-	marker := uuid.NewString()
-	_, err := pool.Exec(appCtx, `INSERT INTO archived_ill_transactions (ill_transaction,events,located_suppliers) VALUES (jsonb_build_object('id',$1::text),'[]','[]')`, marker)
+	m, pool := openBrokerMigrationAt(t, 79)
+	_, err := pool.Exec(appCtx, `INSERT INTO archived_ill_transactions (ill_transaction,events,located_suppliers)
+		VALUES ('{"id":"older"}','[]','[]')`)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = pool.Exec(appCtx, `DELETE FROM archived_ill_transactions WHERE ill_transaction->>'id'=$1`, marker)
-	})
-	down, err := os.ReadFile("../../../migrations/079_archive_ill_transactions.down.sql")
-	require.NoError(t, err)
-	up, err := os.ReadFile("../../../migrations/079_archive_ill_transactions.up.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(appCtx, string(down))
-	require.NoError(t, err)
+
+	require.NoError(t, m.Steps(-1))
 	var legacy bool
 	require.NoError(t, pool.QueryRow(appCtx, `SELECT to_regprocedure('archive_ill_transaction_by_date_and_status(timestamptz,text[])') IS NOT NULL`).Scan(&legacy))
 	require.True(t, legacy)
-	_, err = pool.Exec(appCtx, string(up))
-	require.NoError(t, err)
+	require.NoError(t, m.Steps(1))
 	require.NoError(t, pool.QueryRow(appCtx, `SELECT to_regprocedure('archive_ill_transaction_by_date_and_status(timestamptz,text[])') IS NOT NULL`).Scan(&legacy))
 	require.False(t, legacy)
 	var count int
-	require.NoError(t, pool.QueryRow(appCtx, `SELECT count(*) FROM archived_ill_transactions WHERE ill_transaction->>'id'=$1`, marker).Scan(&count))
+	require.NoError(t, pool.QueryRow(appCtx, `SELECT count(*) FROM archived_ill_transactions WHERE ill_transaction->>'id'='older'`).Scan(&count))
 	require.Equal(t, 1, count)
 }

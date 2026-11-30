@@ -47,8 +47,10 @@ WHERE event.id <> sqlc.arg(id)
   AND event.event_status IN ('NEW', 'PROCESSING')
   AND (event.timestamp, event.id) < (sqlc.arg(timestamp), sqlc.arg(id))
   AND event.id NOT IN (SELECT parent_id FROM ancestors WHERE parent_id IS NOT NULL)
-  AND event.patron_request_id = sqlc.arg(patron_request_id)
-  AND event.ill_transaction_id = sqlc.arg(ill_transaction_id)
+  AND (event.patron_request_id = sqlc.narg(patron_request_id)
+       OR (event.patron_request_id IS NULL AND sqlc.narg(patron_request_id)::varchar IS NULL))
+  AND (event.ill_transaction_id = sqlc.narg(ill_transaction_id)
+       OR (event.ill_transaction_id IS NULL AND sqlc.narg(ill_transaction_id)::varchar IS NULL))
 ORDER BY event.timestamp, event.id
 LIMIT 1;
 
@@ -61,13 +63,13 @@ RETURNING sqlc.embed(event);
 -- name: GetIllTransactionEvents :many
 SELECT sqlc.embed(event), COUNT(*) OVER () as full_count
 FROM event
-WHERE ill_transaction_id = $1
+WHERE ill_transaction_id = sqlc.arg(id)::varchar
 ORDER BY timestamp;
 
 -- name: GetPatronRequestEvents :many
 SELECT sqlc.embed(event)
 FROM event
-WHERE patron_request_id = $1
+WHERE patron_request_id = sqlc.arg(id)::varchar
 ORDER BY timestamp;
 
 -- name: GetBatchActionEvents :many
@@ -143,12 +145,12 @@ WHERE event_name IN ('invoke-batch-action', 'invoke-background-action')
         UPDATE event
         SET parent_id = NULL
         WHERE parent_id IN (SELECT id FROM event
-            WHERE patron_request_id = sqlc.arg(patron_request_id)::text AND
+            WHERE patron_request_id IS NULL AND
                 (id IN (SELECT id FROM old_runs) OR
             parent_id IN (SELECT id FROM old_runs)))
     )
     DELETE FROM event
-    WHERE patron_request_id = sqlc.arg(patron_request_id)::text AND
+    WHERE patron_request_id IS NULL AND
         (id IN (SELECT id FROM old_runs) OR
           parent_id IN (SELECT id FROM old_runs));
 
@@ -313,6 +315,6 @@ RETURNING sqlc.embed(event);
 
 -- name: GetLatestRequestEventByAction :one
 SELECT sqlc.embed(event) FROM event
-WHERE ill_transaction_id = sqlc.arg(IllTransactionID) AND event_name = 'requester-msg-received' AND
+WHERE ill_transaction_id = sqlc.arg(IllTransactionID)::varchar AND event_name = 'requester-msg-received' AND
     (event_data -> 'incomingMessage' -> 'requestingAgencyMessage' ->> 'action')::text = sqlc.arg(Action)::text
 ORDER BY timestamp DESC LIMIT 1;

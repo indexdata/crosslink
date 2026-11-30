@@ -197,7 +197,7 @@ Borrowing archival also waits for nonterminal lending requests with the same
 requester symbol and request ID, and for a nonterminal Retry successor while the
 transaction still belongs to its predecessor. Activity checks and event locks
 include related lending requests' patron-request-domain tasks, including tasks
-on terminal requests that use the synthetic transaction ID. New rerequests use
+on terminal requests whose events have no transaction ID. New rerequests use
 independent transactions and do not defer predecessor archival. Contention on related request
 rows skips the candidate for a later run. Borrowing archives additionally include
 the associated ILL transaction, transaction events,
@@ -483,6 +483,36 @@ with `CONNECT` to the target database and public privileges locked down and an o
 with full privileges on the dedicated schema granted to the user.
 See the example [DB provisioning script](../misc/db-provision.sql).
 Optionally, with `DB_MIGRATE` off, migrations can be performed separately and the runtime user won't require any `CREATE` privileges.
+
+### Upgrading across migration 084
+
+Migration 084 replaces synthetic event parent IDs with SQL `NULL`. Broker
+versions on either side of the migration require their matching schema.
+Schedule a maintenance window for every broker that shares the affected
+database schema.
+
+1. Pause incoming requests and scheduled work, let in-flight work finish, and
+   stop every broker replica. For Kubernetes, suspend any autoscaler or
+   reconciliation that would restart old replicas while the rollout is paused.
+2. Run the new image's `/broker db-up` with `DB_MIGRATE=true` and the migration
+   credentials for the existing schema. If Helm runs migrations, keep the old
+   replicas stopped and upgrade with `migrations.job.enabled=true` and
+   `migrations.runOnStartup=false`. The pre-upgrade hook must complete before
+   the new replicas start.
+3. After migration succeeds, start the new replicas and verify broker
+   readiness before resuming traffic and scheduled work.
+
+The migration updates archived event snapshots first, then holds an
+`ACCESS EXCLUSIVE` lock on `event` until commit. The live backfill touches
+most event rows and updates their indexes. Rehearse on a production-sized
+copy to measure the maintenance window and WAL volume.
+
+To roll back from schema version 084, stop all broker replicas again. From the
+`broker` directory of the migration 084 release, run
+`migrate -path ./migrations -database "$BROKER_MIGRATION_DATABASE_URL" down 1`
+with the same migration credentials and schema in the connection URL. This
+restores the synthetic parents, archive functions, and required event columns.
+Redeploy the previous broker release after the database is back at version 083.
 
 To run locally in a container, there is a `docker-compose.yml` file prepared with both the app and the DB.
 

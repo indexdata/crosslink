@@ -61,10 +61,13 @@ func createBorrowingArchiveFixture(t *testing.T) borrowingArchiveFixture {
 		(id,pr_id,from_symbol,to_symbol,note,created_at,cost,currency)
 		VALUES ($1,$2,$3,'ISIL:OTHER','Jane notification',$4,12.50,'EUR')`, uuid.NewString(), f.pr, f.owner, old)
 	require.NoError(t, err)
-	for _, e := range []struct{ id, transaction, pr string }{
-		{f.borrowerEvent, events.DEFAULT_ILL_TRANSACTION_ID, f.pr},
-		{f.transactionEvent, f.transaction, events.DEFAULT_PATRON_REQUEST_ID},
-		{f.lendingEvent, f.transaction, f.lending},
+	for _, e := range []struct {
+		id              string
+		transaction, pr pgtype.Text
+	}{
+		{f.borrowerEvent, pgtype.Text{}, pgtype.Text{String: f.pr, Valid: true}},
+		{f.transactionEvent, pgtype.Text{String: f.transaction, Valid: true}, pgtype.Text{}},
+		{f.lendingEvent, pgtype.Text{String: f.transaction, Valid: true}, pgtype.Text{String: f.lending, Valid: true}},
 	} {
 		_, err = pool.Exec(ctx, `INSERT INTO event
 			(id,timestamp,ill_transaction_id,patron_request_id,event_type,event_name,event_status,last_signal,event_data,result_data)
@@ -118,6 +121,12 @@ func TestArchiveBorrowingRequestPreservesTerminalLendingSide(t *testing.T) {
 	for _, field := range []string{"patronRequestEvents", "illTransactionEvents", "locatedSuppliers", "items", "notifications"} {
 		require.Len(t, data[field], 1, field)
 	}
+	prEvent := data["patronRequestEvents"].([]any)[0].(map[string]any)
+	illEvent := data["illTransactionEvents"].([]any)[0].(map[string]any)
+	require.Contains(t, prEvent, "ill_transaction_id")
+	require.Nil(t, prEvent["ill_transaction_id"])
+	require.Contains(t, illEvent, "patron_request_id")
+	require.Nil(t, illEvent["patron_request_id"])
 	require.NotNil(t, data["patronRequest"])
 	require.NotNil(t, data["illTransaction"])
 	require.Contains(t, string(bundle), "Jane private note")
@@ -131,10 +140,10 @@ func TestArchiveBorrowingRequestPreservesTerminalLendingSide(t *testing.T) {
 	err = pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM ill_transaction WHERE id=$1`, f.transaction).Scan(&remaining)
 	require.NoError(t, err)
 	require.Zero(t, remaining)
-	var lendingTransaction string
+	var lendingTransaction pgtype.Text
 	err = pool.QueryRow(context.Background(), `SELECT ill_transaction_id FROM event WHERE id=$1`, f.lendingEvent).Scan(&lendingTransaction)
 	require.NoError(t, err)
-	require.Equal(t, events.DEFAULT_ILL_TRANSACTION_ID, lendingTransaction)
+	require.False(t, lendingTransaction.Valid)
 }
 
 func TestArchiveBorrowingRequestAnonymizesAndRollsBack(t *testing.T) {
@@ -273,10 +282,10 @@ func TestBorrowingArchiveBatchContinuesPastBlockedCandidates(t *testing.T) {
 			} else {
 				_, err = pool.Exec(ctx, `INSERT INTO event
 					(id,timestamp,ill_transaction_id,patron_request_id,event_type,event_name,event_status,last_signal)
-					SELECT $1||'-event-'||i,$2::timestamp,$3,
+					SELECT $1||'-event-'||i,$2::timestamp,NULL,
 					$1||'-candidate-'||lpad(i::text,3,'0'),'TASK','invoke-action','NEW',''
-					FROM generate_series(1,100) i WHERE $4::text='active' OR i%2=0`,
-					f.pr, f.updatedAt, events.DEFAULT_ILL_TRANSACTION_ID, mode)
+					FROM generate_series(1,100) i WHERE $3::text='active' OR i%2=0`,
+					f.pr, f.updatedAt, mode)
 			}
 			require.NoError(t, err)
 			archiveRepo := prRepo.(*pr_db.PgPrRepo)

@@ -185,7 +185,7 @@ func (s *SchedulerService) runDueTasks(ctx common.ExtendedContext) bool {
 					txErr = nil
 				}
 			} else {
-				_, txErr = s.eventBus.CreateTask(events.DEFAULT_ILL_TRANSACTION_ID, task.EventName, task.ActionData, events.EventDomainScheduler, nil, events.SignalConsumers)
+				_, txErr = s.eventBus.CreateTask("", task.EventName, task.ActionData, events.EventDomainScheduler, nil, events.SignalConsumers)
 			}
 			if txErr != nil {
 				return txErr

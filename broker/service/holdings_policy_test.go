@@ -135,7 +135,7 @@ func TestAvailabilityPolicyReevaluation(t *testing.T) {
 			}
 			factory := NewLookupAdapterFactory(repo, new(adapter.MockDirectoryLookupAdapter), "", directorySources(), creator)
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), repo, new(adapter.MockDirectoryLookupAdapter), factory)
-			status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: "ill"})
+			status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill", Valid: true}})
 			if tc.saveErr || tc.invalidConfig || tc.lookupErr || tc.holdingsErr || tc.adapterErr || tc.missingAdapter {
 				require.Equal(t, events.EventStatusError, status)
 			} else {
@@ -175,7 +175,7 @@ func TestLocateSuppliersPolicyStage(t *testing.T) {
 			directory := new(adapter.MockDirectoryLookupAdapter)
 			factory := NewLookupAdapterFactory(repo, directory, "", globalSources(lookup), nil)
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), repo, directory, factory)
-			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill"})
+			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill", Valid: true}})
 			require.Equal(t, events.EventStatusSuccess, status)
 			rota := result.CustomData[ROTA_INFO_KEY].(adapter.RotaInfo)
 			require.Len(t, rota.Suppliers, 2)
@@ -225,7 +225,7 @@ func TestAvailabilityCommitFailure(t *testing.T) {
 	repo := &availabilityPolicyRepo{supplier: ill_db.LocatedSupplier{ID: "sup", IllTransactionID: "ill", SupplierStatus: ill_db.SupplierStateSelectedPg}, commitErr: errors.New("commit failed")}
 	factory := NewLookupAdapterFactory(repo, nil, "", directorySources(), policyLookupCreator{})
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), repo, nil, factory)
-	status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: "ill"})
+	status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill", Valid: true}})
 	require.Equal(t, events.EventStatusError, status)
 	require.Contains(t, result.EventError.Cause, "commit failed")
 	require.NotContains(t, result.CustomData, AvailabilityKey)
@@ -274,7 +274,7 @@ func TestDeferredPolicySeesAllOpacCirculations(t *testing.T) {
 				creator := catalog.NewLookupAdapterCreator(catalog.LookupAdapterZoom, "")
 				factory := NewLookupAdapterFactory(repo, nil, "", directorySources(), creator)
 				locator := CreateSupplierLocator(new(events.PostgresEventBus), repo, nil, factory)
-				status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: "ill"})
+				status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill", Valid: true}})
 				require.Equal(t, events.EventStatusSuccess, status, "%+v", result)
 				require.Equal(t, tc.want, repo.supplier.ItemID.String)
 				require.Equal(t, tc.skipped, repo.supplier.SupplierStatus == ill_db.SupplierStateSkippedPg)

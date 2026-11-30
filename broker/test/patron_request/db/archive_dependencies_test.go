@@ -176,8 +176,8 @@ func TestArchiveBorrowingRequestWaitsForRelatedLendingTask(t *testing.T) {
 				// The related request is terminal, but its notification task can
 				// still need the transaction when sending its ISO message.
 				_, err := repo.Pool.Exec(appCtx, `UPDATE event
-					SET ill_transaction_id=$2,event_name=$3,event_status=$4 WHERE id=$1`,
-					f.lendingEvent, events.DEFAULT_ILL_TRANSACTION_ID, events.EventNameSendNotification, status)
+					SET ill_transaction_id=NULL,event_name=$2,event_status=$3 WHERE id=$1`,
+					f.lendingEvent, events.EventNameSendNotification, status)
 				require.NoError(t, err)
 				if scope != "related" {
 					t.Cleanup(func() { _, _ = repo.Pool.Exec(appCtx, `DELETE FROM patron_request WHERE id=$1`, f.lending) })
@@ -204,7 +204,7 @@ func TestArchiveBorrowingRequestWaitsForRelatedLendingTask(t *testing.T) {
 				}
 				remaining, err := eventRepo.GetEvent(appCtx, f.lendingEvent)
 				require.NoError(t, err, "lending tasks survive borrowing archival")
-				require.Equal(t, events.DEFAULT_ILL_TRANSACTION_ID, remaining.IllTransactionID)
+				require.False(t, remaining.IllTransactionID.Valid)
 			})
 		}
 	}

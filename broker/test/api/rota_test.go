@@ -296,7 +296,10 @@ func TestManualRotaConcurrentSelection(t *testing.T) {
 			locator := service.CreateSupplierLocator(bus, selectionRepo, f.directory, nil)
 			selected, edited := make(chan struct{}), make(chan struct{})
 			var response *httptest.ResponseRecorder
-			selectSupplier := func() { locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: f.id}); close(selected) }
+			selectSupplier := func() {
+				locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: pgtype.Text{String: f.id, Valid: true}})
+				close(selected)
+			}
 			edit := func() {
 				if first == "add" {
 					response = f.add(f.newSymbol)
@@ -378,7 +381,8 @@ func TestManualRotaAuditNotification(t *testing.T) {
 	require.Equal(t, events.SignalObservers, notice.Target)
 	event, err := eventRepo.GetEvent(f.ctx, notice.Event)
 	require.NoError(t, err)
-	require.Equal(t, f.id, event.IllTransactionID)
+	require.Equal(t, f.id, event.IllTransactionID.String)
+	require.False(t, event.PatronRequestID.Valid)
 	require.Equal(t, events.EventNameSupplierMoved, event.EventName)
 	require.Equal(t, f.suppliers[1].ID, f.rows(t)[0].ID)
 }
@@ -444,7 +448,7 @@ func TestManualRotaAdditionStillChecksClosures(t *testing.T) {
 	require.NoError(t, err)
 	bus := &rotaSelectionBus{}
 	locator := service.CreateSupplierLocator(bus, illRepo, f.directory, nil)
-	locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: f.id})
+	locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: pgtype.Text{String: f.id, Valid: true}})
 	require.Equal(t, events.EventStatusSuccess, bus.status)
 	selected, err := illRepo.GetSelectedSupplierForIllTransaction(f.ctx, f.id)
 	require.NoError(t, err)
@@ -927,7 +931,7 @@ func TestManualRotaAddRequester(t *testing.T) {
 				}
 				bus := &rotaSelectionBus{}
 				locator := service.CreateSupplierLocator(bus, illRepo, f.directory, nil)
-				locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: f.id})
+				locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: pgtype.Text{String: f.id, Valid: true}})
 				require.Equal(t, events.EventStatusSuccess, bus.status)
 				selected, err := illRepo.GetSelectedSupplierForIllTransaction(f.ctx, f.id)
 				require.NoError(t, err)
@@ -958,10 +962,9 @@ func (f rotaFixture) cancelEventParams(t *testing.T, target string, status event
 		},
 	}
 	return events.SaveEventParams{
-		ID: uuid.NewString(), Timestamp: apptest.GetNow(), IllTransactionID: f.id,
+		ID: uuid.NewString(), Timestamp: apptest.GetNow(), IllTransactionID: pgtype.Text{String: f.id, Valid: true},
 		EventType: events.EventTypeNotice, EventName: events.EventNameRequesterMsgReceived, EventStatus: status,
-		EventData:       events.EventData{CommonEventData: events.CommonEventData{IncomingMessage: message}},
-		PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+		EventData: events.EventData{CommonEventData: events.CommonEventData{IncomingMessage: message}},
 	}
 }
 

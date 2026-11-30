@@ -275,8 +275,9 @@ ON CONFLICT ((custom_data ->> 'id')) DO NOTHING
 RETURNING sqlc.embed(peer);
 
 -- name: SaveRotaAudit :exec
-INSERT INTO event (id, timestamp, ill_transaction_id, patron_request_id, event_type, event_name, event_status, event_data, result_data, last_signal)
-VALUES ($1, now(), $2, '00000000-0000-0000-0000-000000000002', 'NOTICE', $3, 'SUCCESS', $4, '{}'::jsonb, 'notice_created');
+INSERT INTO event (id, timestamp, ill_transaction_id, event_type, event_name, event_status, event_data, result_data, last_signal)
+VALUES (sqlc.arg(id), now(), sqlc.arg(ill_transaction_id)::varchar, 'NOTICE', sqlc.arg(event_name),
+        'SUCCESS', sqlc.arg(event_data), '{}'::jsonb, 'notice_created');
 
 -- name: NotifyRotaAudit :exec
 SELECT pg_notify('crosslink_channel', $1::text);
@@ -313,7 +314,6 @@ DELETE FROM availability_attempt WHERE ill_transaction_id = $1;
 SELECT id, xmin::text AS version
 FROM ill_transaction
 WHERE id > $2::text
-  AND id <> '00000000-0000-0000-0000-000000000001'
 ORDER BY id
 LIMIT $1;
 

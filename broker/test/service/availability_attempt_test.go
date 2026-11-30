@@ -71,7 +71,7 @@ func TestAvailabilityAttemptOverlap(t *testing.T) {
 				buses := []*availabilityCaptureBus{new(availabilityCaptureBus), new(availabilityCaptureBus)}
 				done := []chan struct{}{make(chan struct{}), make(chan struct{})}
 				// Reusing the event ID also proves retries receive distinct attempt tokens.
-				event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+				event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 				var firstToken string
 				for i, value := range []string{tc.oldResult, tc.newResult} {
 					lookup := &pausedAvailabilityLookup{ctx: base, barrier: barriers[i]}
@@ -154,7 +154,7 @@ func TestAvailabilityAttemptGuardsDelayedWork(t *testing.T) {
 	lookup := &catalog.MockLookupAdapter{Holdings: []catalog.Holding{{ItemId: "first"}}}
 	factory := service.NewLookupAdapterFactory(illRepo, nil, "", directorySources(), availabilityCreator{lookup: lookup})
 	locator := service.CreateSupplierLocator(bus, illRepo, nil, factory)
-	event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+	event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 	locator.CheckAvailability(ctx, event)
 	completed := bus.completed
 	workflow := service.CreateWorkflowManager(bus, illRepo, service.WorkflowConfig{})
@@ -205,7 +205,7 @@ func TestAvailabilityAttemptCannotClearNewerSelection(t *testing.T) {
 	lookup := &catalog.MockLookupAdapter{Holdings: []catalog.Holding{{ItemId: "new-item"}}}
 	oldFactory := service.NewLookupAdapterFactory(oldRepo, nil, "", directorySources(), availabilityCreator{lookup: lookup})
 	oldLocator := service.CreateSupplierLocator(oldBus, oldRepo, nil, oldFactory)
-	event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+	event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 	done := make(chan struct{})
 	go func() { defer close(done); oldLocator.CheckAvailability(ctx, event) }()
 	waitAvailabilityAttempt(t, base, barrier.reached)
@@ -230,7 +230,7 @@ func TestAvailabilityReselectionInvalidatesAttempt(t *testing.T) {
 			bus := new(availabilityCaptureBus)
 			factory := service.NewLookupAdapterFactory(illRepo, nil, "", directorySources(), availabilityCreator{lookup: &catalog.MockLookupAdapter{}})
 			locator := service.CreateSupplierLocator(bus, illRepo, nil, factory)
-			event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+			event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 			locator.CheckAvailability(ctx, event)
 			workflow := service.CreateWorkflowManager(bus, illRepo, service.WorkflowConfig{})
 			workflow.OnCheckAvailabilityComplete(ctx, bus.completed)
@@ -265,7 +265,7 @@ func TestAvailabilityExhaustionCanNotifyRequester(t *testing.T) {
 	bus := new(availabilityCaptureBus)
 	factory := service.NewLookupAdapterFactory(illRepo, nil, "", directorySources(), availabilityCreator{lookup: &catalog.MockLookupAdapter{}})
 	locator := service.CreateSupplierLocator(bus, illRepo, nil, factory)
-	event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+	event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 	locator.CheckAvailability(ctx, event)
 	workflow := service.CreateWorkflowManager(bus, illRepo, service.WorkflowConfig{})
 	workflow.OnCheckAvailabilityComplete(ctx, bus.completed)
@@ -305,7 +305,7 @@ func TestCentralPolicyAvailabilityAttemptPreservesDiscovery(t *testing.T) {
 				oldBus := new(availabilityCaptureBus)
 				oldFactory := service.NewLookupAdapterFactory(oldRepo, nil, "", directorySources(), availabilityCreator{})
 				oldLocator := service.CreateSupplierLocator(oldBus, oldRepo, nil, oldFactory)
-				event := events.Event{ID: uuid.NewString(), IllTransactionID: supplier.IllTransactionID}
+				event := events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: supplier.IllTransactionID, Valid: true}}
 				oldBase, stopOld := context.WithCancel(base)
 				defer stopOld()
 				done := make(chan struct{})

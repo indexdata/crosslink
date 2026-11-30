@@ -1,0 +1,296 @@
+-- Rewrite parent IDs on archived event rows, preserving array order and
+-- leaving omitted keys (including anonymized events) and payloads intact.
+CREATE FUNCTION pg_temp.rewrite_archive_event_parents(events JSONB) RETURNS JSONB
+LANGUAGE sql AS $$
+    SELECT COALESCE(jsonb_agg(
+        CASE WHEN jsonb_typeof(value) = 'object' THEN value
+        || CASE WHEN value->'ill_transaction_id' = 'null'::jsonb
+                THEN '{"ill_transaction_id":"00000000-0000-0000-0000-000000000001"}'::jsonb ELSE '{}'::jsonb END
+        || CASE WHEN value->'patron_request_id' = 'null'::jsonb
+                THEN '{"patron_request_id":"00000000-0000-0000-0000-000000000002"}'::jsonb ELSE '{}'::jsonb END
+        ELSE value END ORDER BY ordinal), '[]'::jsonb)
+    FROM jsonb_array_elements(events) WITH ORDINALITY AS e(value, ordinal);
+$$;
+
+UPDATE archived_ill_transactions
+SET events = pg_temp.rewrite_archive_event_parents(events)
+WHERE events @> '[{"ill_transaction_id":null}]'
+   OR events @> '[{"patron_request_id":null}]';
+
+UPDATE archived_resource
+SET bundle = bundle || (
+    SELECT jsonb_object_agg(key, pg_temp.rewrite_archive_event_parents(value))
+    FROM jsonb_each(bundle) AS section(key, value)
+    WHERE key IN ('illTransactionEvents', 'patronRequestEvents')
+      AND jsonb_typeof(value) = 'array'
+)
+WHERE bundle->'illTransactionEvents' @> '[{"ill_transaction_id":null}]'
+   OR bundle->'illTransactionEvents' @> '[{"patron_request_id":null}]'
+   OR bundle->'patronRequestEvents' @> '[{"ill_transaction_id":null}]'
+   OR bundle->'patronRequestEvents' @> '[{"patron_request_id":null}]';
+
+DROP FUNCTION pg_temp.rewrite_archive_event_parents(JSONB);
+
+INSERT INTO ill_transaction (id, timestamp, ill_transaction_data)
+VALUES ('00000000-0000-0000-0000-000000000001', now(), '{}');
+INSERT INTO patron_request (id, state, side)
+VALUES ('00000000-0000-0000-0000-000000000002', 'NEW', 'borrowing');
+
+UPDATE event
+SET ill_transaction_id = COALESCE(ill_transaction_id, '00000000-0000-0000-0000-000000000001'),
+    patron_request_id = COALESCE(patron_request_id, '00000000-0000-0000-0000-000000000002')
+WHERE ill_transaction_id IS NULL OR patron_request_id IS NULL;
+
+ALTER TABLE event
+    ALTER COLUMN ill_transaction_id SET NOT NULL,
+    ALTER COLUMN patron_request_id SET NOT NULL,
+    ALTER COLUMN patron_request_id SET DEFAULT '00000000-0000-0000-0000-000000000002';
+
+CREATE OR REPLACE FUNCTION prevent_synthetic_parent_delete()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    RAISE EXCEPTION 'synthetic parent % cannot be deleted', OLD.id
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+CREATE TRIGGER prevent_synthetic_ill_transaction_delete
+    BEFORE DELETE ON ill_transaction
+    FOR EACH ROW
+    WHEN (OLD.id = '00000000-0000-0000-0000-000000000001')
+    EXECUTE FUNCTION prevent_synthetic_parent_delete();
+
+CREATE TRIGGER prevent_synthetic_patron_request_delete
+    BEFORE DELETE ON patron_request
+    FOR EACH ROW
+    WHEN (OLD.id = '00000000-0000-0000-0000-000000000002')
+    EXECUTE FUNCTION prevent_synthetic_parent_delete();
+
+CREATE OR REPLACE FUNCTION archive_ill_transaction(
+    p_id TEXT, p_owner TEXT, p_version TEXT, p_cutoff TIMESTAMP, p_anonymize BOOLEAN
+) RETURNS BOOLEAN
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_transaction ill_transaction%ROWTYPE;
+    v_bundle JSONB;
+BEGIN
+    SELECT * INTO v_transaction FROM ill_transaction
+     WHERE id = p_id AND requester_symbol = p_owner AND xmin::text = p_version
+       AND timestamp <= p_cutoff
+       AND id <> '00000000-0000-0000-0000-000000000001'
+     FOR UPDATE NOWAIT;
+    IF NOT FOUND THEN
+        RETURN FALSE;
+    END IF;
+
+    -- Request workflows lock requests before transactions; never wait on them.
+    PERFORM 1 FROM patron_request
+     WHERE requester_symbol = v_transaction.requester_symbol
+       AND requester_req_id IN (v_transaction.requester_request_id, v_transaction.prev_requester_request_id)
+     ORDER BY id FOR UPDATE NOWAIT;
+    IF EXISTS (SELECT 1 FROM patron_request
+        WHERE requester_symbol = v_transaction.requester_symbol
+          AND requester_req_id IN (v_transaction.requester_request_id, v_transaction.prev_requester_request_id)
+          AND (side = 'borrowing' OR NOT terminal_state))
+       OR EXISTS (SELECT 1 FROM availability_attempt WHERE ill_transaction_id = p_id)
+    THEN
+        RETURN FALSE;
+    END IF;
+
+    -- Include related PR-domain work even if it uses the synthetic transaction.
+    PERFORM 1 FROM event
+     WHERE ill_transaction_id = p_id OR patron_request_id IN (
+         SELECT id FROM patron_request
+          WHERE requester_symbol = v_transaction.requester_symbol
+            AND requester_req_id IN (v_transaction.requester_request_id, v_transaction.prev_requester_request_id))
+     ORDER BY id FOR UPDATE NOWAIT;
+    PERFORM 1 FROM located_supplier WHERE ill_transaction_id = p_id ORDER BY id FOR UPDATE NOWAIT;
+    IF EXISTS (SELECT 1 FROM event
+        WHERE (ill_transaction_id = p_id OR patron_request_id IN (
+            SELECT id FROM patron_request
+             WHERE requester_symbol = v_transaction.requester_symbol
+               AND requester_req_id IN (v_transaction.requester_request_id, v_transaction.prev_requester_request_id)))
+          AND (event_status IN ('NEW', 'PROCESSING')
+               OR (last_signal <> '' AND NOT (
+                   event_type = 'NOTICE' AND last_signal = 'notice_created'
+                   AND event_name IN ('supplier-added', 'supplier-moved')))))
+    THEN
+        RETURN FALSE;
+    END IF;
+
+    SELECT jsonb_build_object(
+        'illTransaction', to_jsonb(v_transaction),
+        'illTransactionEvents', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.timestamp, e.id)
+            FROM event e WHERE e.ill_transaction_id = p_id
+              AND e.patron_request_id = '00000000-0000-0000-0000-000000000002'), '[]'::jsonb),
+        'locatedSuppliers', COALESCE((SELECT jsonb_agg(to_jsonb(ls) ORDER BY ls.ordinal, ls.id)
+            FROM located_supplier ls WHERE ls.ill_transaction_id = p_id), '[]'::jsonb)
+    ) INTO v_bundle;
+    IF p_anonymize THEN
+        v_bundle := archive_anonymize_jsonb(v_bundle, 'bundle')
+            - ARRAY['patronRequest', 'patronRequestEvents', 'items', 'notifications'];
+    END IF;
+    INSERT INTO archived_resource
+        (owner, resource_type, resource_id, schema_version, anonymized, anonymization_method, bundle)
+    VALUES (p_owner, 'ill-transaction', p_id, 1, p_anonymize,
+        CASE WHEN p_anonymize THEN 'operational-allowlist-v1' END, v_bundle);
+
+    -- Lending requests retain ownership of their events.
+    UPDATE event SET ill_transaction_id = '00000000-0000-0000-0000-000000000001'
+     WHERE ill_transaction_id = p_id
+       AND patron_request_id <> '00000000-0000-0000-0000-000000000002';
+    DELETE FROM ill_transaction WHERE id = p_id;
+    RETURN TRUE;
+EXCEPTION WHEN lock_not_available THEN
+    RETURN FALSE;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION archive_borrowing_request_result(
+    p_id TEXT, p_owner TEXT, p_state TEXT, p_updated_at TIMESTAMP,
+    p_cutoff TIMESTAMP, p_anonymize BOOLEAN
+) RETURNS TEXT
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_pr patron_request%ROWTYPE;
+    v_transaction_id TEXT;
+    v_bundle JSONB;
+BEGIN
+    SELECT * INTO v_pr FROM patron_request
+     WHERE id = p_id AND side = 'borrowing' AND requester_symbol = p_owner
+       AND state = p_state AND updated_at = p_updated_at
+       AND updated_at <= p_cutoff
+     FOR UPDATE;
+    IF NOT FOUND THEN
+        RETURN 'changed-or-busy';
+    END IF;
+
+    IF v_pr.requester_req_id IS NOT NULL THEN
+        SELECT id INTO v_transaction_id FROM ill_transaction
+         WHERE requester_request_id = v_pr.requester_req_id
+           AND requester_symbol = p_owner
+         FOR UPDATE;
+    END IF;
+
+    -- Skip active workflows and pending signals before child locks.
+    -- Recheck after locking events in case their activity changes meanwhile.
+    -- Rota audit notices target only observers, which never clear their signal.
+    IF EXISTS (
+        SELECT 1 FROM event
+         WHERE (patron_request_id = p_id OR ill_transaction_id = v_transaction_id
+                OR (v_transaction_id IS NOT NULL AND patron_request_id IN (
+                    SELECT id FROM patron_request
+                     WHERE side = 'lending' AND requester_symbol = p_owner
+                       AND requester_req_id = v_pr.requester_req_id)))
+           AND (event_status IN ('NEW', 'PROCESSING')
+                OR (last_signal <> '' AND NOT (
+                    event_type = 'NOTICE' AND last_signal = 'notice_created'
+                    AND event_name IN ('supplier-added', 'supplier-moved'))))
+    ) THEN
+        RETURN 'active-events-or-signals';
+    END IF;
+
+    IF v_transaction_id IS NOT NULL THEN
+        -- Retry reuses this transaction until its requester ID is advanced to
+        -- the successor. Lending messages also resolve it by requester ID.
+        -- Lock related requests without waiting: their workflows may update
+        -- the transaction or this request while holding their own request lock.
+        BEGIN
+            PERFORM 1 FROM patron_request
+             WHERE requester_symbol = p_owner
+               AND ((id = v_pr.next_req_id AND side = 'borrowing'
+                     AND ill_request #>> '{serviceInfo,requestType}' = 'Retry')
+                    OR (side = 'lending' AND requester_req_id = v_pr.requester_req_id))
+             ORDER BY id FOR UPDATE NOWAIT;
+        EXCEPTION WHEN lock_not_available THEN
+            RETURN 'changed-or-busy';
+        END;
+        IF EXISTS (
+            SELECT 1 FROM patron_request
+             WHERE requester_symbol = p_owner AND NOT terminal_state
+               AND ((id = v_pr.next_req_id AND side = 'borrowing'
+                     AND ill_request #>> '{serviceInfo,requestType}' = 'Retry')
+                    OR (side = 'lending' AND requester_req_id = v_pr.requester_req_id))
+        ) THEN
+            RETURN 'unfinished-related-requests';
+        END IF;
+    END IF;
+
+    -- Parent row locks block new FK children; child locks block changes to
+    -- existing rows while their snapshots are assembled.
+    -- Related lending tasks use the synthetic transaction ID, so lock and
+    -- check their events by request ID even when the lending request is terminal.
+    PERFORM 1 FROM event
+     WHERE patron_request_id = p_id
+        OR (v_transaction_id IS NOT NULL AND patron_request_id IN (
+            SELECT id FROM patron_request
+             WHERE side = 'lending' AND requester_symbol = p_owner
+               AND requester_req_id = v_pr.requester_req_id))
+     ORDER BY id FOR UPDATE;
+    -- Item updates lock the item before their trigger updates this request.
+    -- Never wait for them while holding the request lock: skip the candidate.
+    BEGIN
+        PERFORM 1 FROM item WHERE pr_id = p_id ORDER BY id FOR UPDATE NOWAIT;
+    EXCEPTION WHEN lock_not_available THEN
+        RETURN 'changed-or-busy';
+    END;
+    PERFORM 1 FROM notification WHERE pr_id = p_id ORDER BY id FOR UPDATE;
+    IF v_transaction_id IS NOT NULL THEN
+        PERFORM 1 FROM event WHERE ill_transaction_id = v_transaction_id ORDER BY id FOR UPDATE;
+        PERFORM 1 FROM located_supplier WHERE ill_transaction_id = v_transaction_id ORDER BY id FOR UPDATE;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM event
+         WHERE (patron_request_id = p_id OR ill_transaction_id = v_transaction_id
+                OR (v_transaction_id IS NOT NULL AND patron_request_id IN (
+                    SELECT id FROM patron_request
+                     WHERE side = 'lending' AND requester_symbol = p_owner
+                       AND requester_req_id = v_pr.requester_req_id)))
+           AND (event_status IN ('NEW', 'PROCESSING')
+                OR (last_signal <> '' AND NOT (
+                    event_type = 'NOTICE' AND last_signal = 'notice_created'
+                    AND event_name IN ('supplier-added', 'supplier-moved'))))
+    ) THEN
+        RETURN 'active-events-or-signals';
+    END IF;
+
+    SELECT jsonb_build_object(
+        'patronRequest', to_jsonb(v_pr),
+        'patronRequestEvents', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.timestamp, e.id)
+            FROM event e WHERE e.patron_request_id = p_id), '[]'::jsonb),
+        'items', COALESCE((SELECT jsonb_agg(to_jsonb(i) ORDER BY i.id)
+            FROM item i WHERE i.pr_id = p_id), '[]'::jsonb),
+        'notifications', COALESCE((SELECT jsonb_agg(to_jsonb(n) ORDER BY n.id)
+            FROM notification n WHERE n.pr_id = p_id), '[]'::jsonb),
+        'illTransaction', (SELECT to_jsonb(t) FROM ill_transaction t WHERE t.id = v_transaction_id),
+        'illTransactionEvents', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.timestamp, e.id)
+            FROM event e WHERE e.ill_transaction_id = v_transaction_id
+              AND e.patron_request_id = '00000000-0000-0000-0000-000000000002'), '[]'::jsonb),
+        'locatedSuppliers', COALESCE((SELECT jsonb_agg(to_jsonb(ls) ORDER BY ls.ordinal, ls.id)
+            FROM located_supplier ls WHERE ls.ill_transaction_id = v_transaction_id), '[]'::jsonb)
+    ) INTO v_bundle;
+
+    IF p_anonymize THEN
+        v_bundle := archive_anonymize_jsonb(v_bundle, 'bundle');
+    END IF;
+
+    INSERT INTO archived_resource
+        (owner, resource_type, resource_id, schema_version, anonymized, anonymization_method, bundle)
+    VALUES (p_owner, 'borrowing-patron-request', p_id, 1, p_anonymize,
+        CASE WHEN p_anonymize THEN 'operational-allowlist-v1' END, v_bundle);
+
+    -- Other patron-request events must survive deletion of the transaction.
+    IF v_transaction_id IS NOT NULL THEN
+        UPDATE event SET ill_transaction_id = '00000000-0000-0000-0000-000000000001'
+         WHERE ill_transaction_id = v_transaction_id
+           AND patron_request_id NOT IN (p_id, '00000000-0000-0000-0000-000000000002');
+    END IF;
+    DELETE FROM patron_request WHERE id = p_id;
+    IF v_transaction_id IS NOT NULL THEN
+        DELETE FROM ill_transaction WHERE id = v_transaction_id;
+    END IF;
+    RETURN 'archived';
+END;
+$$;

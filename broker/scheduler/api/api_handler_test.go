@@ -288,22 +288,18 @@ func TestGetBatchActionsIdEvents_OK(t *testing.T) {
 		{
 			ID: "event-1", EventName: events.EventNameInvokeBatchAction,
 			EventType: events.EventTypeTask, EventStatus: events.EventStatusError,
-			IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
-			PatronRequestID:  events.DEFAULT_PATRON_REQUEST_ID,
-			Timestamp:        pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
+			Timestamp: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
 		},
 		{
 			ID: "event-2", EventName: events.EventNameInvokeBackgroundAction,
 			EventType: events.EventTypeTask, EventStatus: events.EventStatusSuccess,
-			IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
-			PatronRequestID:  "pr-1",
-			Timestamp:        pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
+			PatronRequestID: pgtype.Text{String: "pr-1", Valid: true},
+			Timestamp:       pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
 		},
 		{
 			ID: "event-3", EventName: events.EventNameInvokeBackgroundAction,
 			EventType: events.EventTypeTask, EventStatus: events.EventStatusSuccess,
-			IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
-			Timestamp:        pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
+			Timestamp: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
 		},
 	}, nil)
 
@@ -321,6 +317,7 @@ func TestGetBatchActionsIdEvents_OK(t *testing.T) {
 	assert.Len(t, resp.Items, 3)
 	assert.Equal(t, "event-1", resp.Items[0].Id)
 	assert.Nil(t, resp.Items[0].PatronRequestID)
+	assert.Empty(t, resp.Items[0].IllTransactionID)
 	assert.Equal(t, "pr-1", *resp.Items[1].PatronRequestID)
 	assert.Nil(t, resp.Items[2].PatronRequestID)
 	repo.AssertExpectations(t)
@@ -343,14 +340,14 @@ func TestGetBatchActionsIdEvents_MasterWithoutSymbolUsesUnrestrictedScope(t *tes
 	eventRepo.AssertExpectations(t)
 }
 
-func TestGetBatchActionsIdEventsSyntheticIDUsesParentLookup(t *testing.T) {
+func TestGetBatchActionsIdEventsMissingTask(t *testing.T) {
 	repo := new(MockSchedRepo)
-	repo.On("GetScheduledTaskById", events.DEFAULT_ILL_TRANSACTION_ID, testOwnerScope).
+	repo.On("GetScheduledTaskById", "missing-task", testOwnerScope).
 		Return(sched_db.ScheduledTask{}, pgx.ErrNoRows)
 	h := newHandler(repo)
 	req := newReq(http.MethodGet, "")
 	rr := httptest.NewRecorder()
-	h.GetBatchActionsIdEvents(rr, req, events.DEFAULT_ILL_TRANSACTION_ID, schedoapi.GetBatchActionsIdEventsParams{Symbol: symPtr(testSymbol)})
+	h.GetBatchActionsIdEvents(rr, req, "missing-task", schedoapi.GetBatchActionsIdEventsParams{Symbol: symPtr(testSymbol)})
 	assert.Equal(t, http.StatusNotFound, rr.Code)
 	repo.AssertExpectations(t)
 }

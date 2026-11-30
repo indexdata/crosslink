@@ -42,7 +42,7 @@ func TestBatchMigrationClearsDetachedLegacyLocalMessageTasks(t *testing.T) {
 		{id: "standalone-inline", parent: "standalone-action", requestID: standaloneRequestID, name: events.EventNameInvokeAction, status: events.EventStatusNew, signal: events.SignalTaskCreated},
 	}
 	nextAction := events.Event{
-		ID: requestID + "-next", IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: requestID,
+		ID: requestID + "-next", PatronRequestID: pgtype.Text{String: requestID, Valid: true},
 		EventType: events.EventTypeTask, EventName: events.EventNameInvokeAction,
 		Timestamp: pgtype.Timestamp{Time: legacyTime.Add(time.Second), Valid: true},
 	}
@@ -59,7 +59,7 @@ func TestBatchMigrationClearsDetachedLegacyLocalMessageTasks(t *testing.T) {
 		}
 		for _, fixture := range fixtures {
 			_, err := bound.SaveEvent(ctx, events.SaveEventParams{
-				ID: requestID + "-" + fixture.id, IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: fixture.requestID,
+				ID: requestID + "-" + fixture.id, PatronRequestID: pgtype.Text{String: fixture.requestID, Valid: true},
 				EventName: fixture.name, EventType: events.EventTypeTask, EventStatus: fixture.status, LastSignal: string(fixture.signal),
 				ParentID:  pgtype.Text{String: requestID + "-" + fixture.parent, Valid: fixture.parent != ""},
 				Timestamp: pgtype.Timestamp{Time: legacyTime, Valid: true},
@@ -123,7 +123,7 @@ func TestBatchRollbackClearsBatchAndConfirmationTasks(t *testing.T) {
 		queries := events.Queries{}
 		for _, fixture := range fixtures {
 			_, err := bound.SaveEvent(ctx, events.SaveEventParams{
-				ID: fixture.id, IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+				ID:        fixture.id,
 				EventName: fixture.name, EventType: fixture.kind, EventStatus: fixture.status, LastSignal: string(fixture.signal),
 				Timestamp: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
 			})

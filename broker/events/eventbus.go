@@ -19,8 +19,6 @@ import (
 
 const EVENT_BUS_CHANNEL = "crosslink_channel"
 const EB_COMP = "event_bus"
-const DEFAULT_ILL_TRANSACTION_ID = "00000000-0000-0000-0000-000000000001"
-const DEFAULT_PATRON_REQUEST_ID = "00000000-0000-0000-0000-000000000002"
 
 type EventBus interface {
 	Start(ctx common.ExtendedContext) error
@@ -200,7 +198,7 @@ func triggerHandlers(eventCtx common.ExtendedContext, event Event, handlers []fu
 						eventCtx.Logger().Error("event handler panicked", "panic", r, "eventName", event.EventName, "signal", signal)
 					}
 				}()
-				h(eventCtx.WithArgs(&common.LoggerArgs{TransactionId: event.IllTransactionID, EventId: event.ID}), e)
+				h(eventCtx.WithArgs(&common.LoggerArgs{TransactionId: event.IllTransactionID.String, EventId: event.ID}), e)
 			}(handler, event)
 		}
 	} else {
@@ -211,8 +209,11 @@ func triggerHandlers(eventCtx common.ExtendedContext, event Event, handlers []fu
 }
 
 func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data EventData, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
+	illTransactionID, patronRequestID, err := eventParentIDs(classId, eventDomain)
+	if err != nil {
+		return "", err
+	}
 	id := uuid.New().String()
-	illTransactionID, patronRequestID := getIllTransactionAndPatronRequestId(classId, eventDomain)
 	return id, p.repo.WithTxFunc(p.ctx, func(eventRepo EventRepo) error {
 		parent, err := batchParent(p.ctx, eventRepo, parentId)
 		if err != nil {
@@ -278,7 +279,10 @@ func (p *PostgresEventBus) CreateNoticeWithID(id string, classId string, eventNa
 }
 
 func (p *PostgresEventBus) createNotice(id string, classId string, eventName EventName, data EventData, status EventStatus, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
-	illTransactionID, patronRequestID := getIllTransactionAndPatronRequestId(classId, eventDomain)
+	illTransactionID, patronRequestID, err := eventParentIDs(classId, eventDomain)
+	if err != nil {
+		return "", err
+	}
 	return id, p.repo.WithTxFunc(p.ctx, func(eventRepo EventRepo) error {
 		_, err := eventRepo.SaveEvent(p.ctx, SaveEventParams{
 			ID:               id,
@@ -517,7 +521,7 @@ func (p *PostgresEventBus) GetLatestRequestEventByAction(ctx common.ExtendedCont
 func (p *PostgresEventBus) getEventContext(event *Event) common.ExtendedContext {
 	//TODO extend context with event name and status
 	return p.ctx.WithArgs(&common.LoggerArgs{
-		TransactionId: event.IllTransactionID,
+		TransactionId: event.IllTransactionID.String,
 		EventId:       event.ID,
 		Component:     EB_COMP,
 	})
@@ -548,10 +552,20 @@ func getPgText(value *string) pgtype.Text {
 	}
 }
 
-func getIllTransactionAndPatronRequestId(classId string, eventDomain EventDomain) (string, string) {
-	if eventDomain == EventDomainPatronRequest {
-		return DEFAULT_ILL_TRANSACTION_ID, classId
-	} else {
-		return classId, DEFAULT_PATRON_REQUEST_ID
+func eventParentIDs(id string, domain EventDomain) (illTransactionID, patronRequestID pgtype.Text, err error) {
+	if domain == EventDomainScheduler {
+		return illTransactionID, patronRequestID, nil
 	}
+	if id == "" {
+		return illTransactionID, patronRequestID, fmt.Errorf("missing parent ID for %s event", domain)
+	}
+	switch domain {
+	case EventDomainIllTransaction:
+		illTransactionID = getPgText(&id)
+	case EventDomainPatronRequest:
+		patronRequestID = getPgText(&id)
+	default:
+		err = fmt.Errorf("unknown event domain %q", domain)
+	}
+	return illTransactionID, patronRequestID, err
 }

@@ -540,7 +540,7 @@ func (c *Iso18626Client) readTransactionContext(ctx common.ExtendedContext, even
 	transCtx := transactionContext{
 		event: event,
 	}
-	illTrans, err := c.illRepo.GetIllTransactionById(ctx, event.IllTransactionID)
+	illTrans, err := c.illRepo.GetIllTransactionById(ctx, event.IllTransactionID.String)
 	if err != nil {
 		return transCtx, fmt.Errorf("%s: %w", FailedToReadTransaction, err)
 	}
@@ -741,7 +741,7 @@ func (c *Iso18626Client) sendAndUpdateStatus(ctx common.ExtendedContext, trCtx t
 		}
 	}
 
-	err := c.updateSupplierStatus(ctx, trCtx.event.IllTransactionID, string(message.SupplyingAgencyMessage.StatusInfo.Status))
+	err := c.updateSupplierStatus(ctx, trCtx.event.IllTransactionID.String, string(message.SupplyingAgencyMessage.StatusInfo.Status))
 	if err != nil {
 		return events.LogErrorAndReturnExistingResult(ctx, FailedToUpdateSupplierStatus, err, resData)
 	}
@@ -887,7 +887,7 @@ func blockUnfilled(trCtx transactionContext) bool {
 // checkAvailabilityAttempt returns a terminal result only for stale or invalid
 // tagged tasks. Recheck immediately before delivery after loading message context.
 func (c *Iso18626Client) checkAvailabilityAttempt(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
-	current, err := ill_db.CheckAvailabilityCurrent(ctx, c.illRepo, event.IllTransactionID, event.EventData.CustomData)
+	current, err := ill_db.CheckAvailabilityCurrent(ctx, c.illRepo, event.IllTransactionID.String, event.EventData.CustomData)
 	if err != nil {
 		return events.LogErrorAndReturnResult(ctx, "failed to validate availability attempt", err)
 	}

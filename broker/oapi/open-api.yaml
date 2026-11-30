@@ -641,7 +641,7 @@ components:
           description: Timestamp of the event
         illTransactionID:
           type: string
-          description: ID of the ILL transaction (if applicable)
+          description: ID of the ILL transaction, or an empty string when absent from the response.
         patronRequestID:
           type: string
           description: ID of the Patron request (if applicable)
@@ -2130,7 +2130,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Events'
         '400':
-          description: Bad Request. Synthetic transaction IDs are not accepted.
+          description: Bad Request. Invalid query parameters.
           content:
             application/json:
               schema:

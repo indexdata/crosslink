@@ -165,7 +165,7 @@ func TestRequesterMessageReceived_BrokerCancelSkipsNewSuppliers(t *testing.T) {
 		},
 	}
 	manager.RequesterMessageReceived(appCtx, events.Event{
-		IllTransactionID: "1", // opaque mode in MockIllRepositoryRequester
+		IllTransactionID: pgtype.Text{String: "1", Valid: true}, // opaque mode in MockIllRepositoryRequester
 		EventStatus:      events.EventStatusSuccess,
 		EventData: events.EventData{
 			CommonEventData: events.CommonEventData{
@@ -198,7 +198,7 @@ func TestRequesterMessageReceived_SupplierCancelDoesNotSkipNewSuppliers(t *testi
 		},
 	}
 	manager.RequesterMessageReceived(appCtx, events.Event{
-		IllTransactionID: "1", // opaque mode in MockIllRepositoryRequester
+		IllTransactionID: pgtype.Text{String: "1", Valid: true}, // opaque mode in MockIllRepositoryRequester
 		EventStatus:      events.EventStatusSuccess,
 		EventData: events.EventData{
 			CommonEventData: events.CommonEventData{
@@ -290,7 +290,7 @@ func TestOnMessageRequesterComplete(t *testing.T) {
 		{
 			name: "Supply message duplicate terminal unfilled",
 			event: events.Event{
-				IllTransactionID: "duplicate-unfilled",
+				IllTransactionID: pgtype.Text{String: "duplicate-unfilled", Valid: true},
 				EventData: events.EventData{
 					CommonEventData: events.CommonEventData{
 						IncomingMessage: messageFromSam(&iso18626.SupplyingAgencyMessage{
@@ -349,7 +349,7 @@ func TestOnMessageRequesterComplete(t *testing.T) {
 		{
 			name: "Supply message broker cancel response valid",
 			event: events.Event{
-				IllTransactionID: "2",
+				IllTransactionID: pgtype.Text{String: "2", Valid: true},
 				EventData: events.EventData{
 					CommonEventData: events.CommonEventData{
 						IncomingMessage: messageFromSam(&iso18626.SupplyingAgencyMessage{
@@ -369,7 +369,7 @@ func TestOnMessageRequesterComplete(t *testing.T) {
 		{
 			name: "Supply message supplier cancel response valid",
 			event: events.Event{
-				IllTransactionID: "3",
+				IllTransactionID: pgtype.Text{String: "3", Valid: true},
 				EventData: events.EventData{
 					CommonEventData: events.CommonEventData{
 						IncomingMessage: messageFromSam(&iso18626.SupplyingAgencyMessage{
@@ -388,7 +388,7 @@ func TestOnMessageRequesterComplete(t *testing.T) {
 		{
 			name: "Supply message unsolicited supplier cancel",
 			event: events.Event{
-				IllTransactionID: "unsolicited-cancel",
+				IllTransactionID: pgtype.Text{String: "unsolicited-cancel", Valid: true},
 				EventData: events.EventData{
 					CommonEventData: events.CommonEventData{
 						IncomingMessage: messageFromSam(&iso18626.SupplyingAgencyMessage{
@@ -421,7 +421,7 @@ func TestOnMessageRequesterComplete(t *testing.T) {
 			assert.Empty(t, mockIllRepo.skippedAll)
 			if assert.Len(t, mockIllRepo.skippedByStatus, len(tt.supplierStatuses)) {
 				for i, supplierStatus := range tt.supplierStatuses {
-					assert.Equal(t, tt.event.IllTransactionID, mockIllRepo.skippedByStatus[i].IllTransactionID)
+					assert.Equal(t, tt.event.IllTransactionID.String, mockIllRepo.skippedByStatus[i].IllTransactionID)
 					assert.Equal(t, supplierStatus, mockIllRepo.skippedByStatus[i].SupplierStatus.String)
 				}
 			}
@@ -588,7 +588,7 @@ func TestOnCheckAvailabilityComplete(t *testing.T) {
 
 			manager.OnCheckAvailabilityComplete(appCtx, events.Event{
 				ID:               "event-id",
-				IllTransactionID: "transaction-id",
+				IllTransactionID: pgtype.Text{String: "transaction-id", Valid: true},
 				EventStatus:      tt.status,
 				ResultData: events.EventResult{
 					CustomData: tt.customData,

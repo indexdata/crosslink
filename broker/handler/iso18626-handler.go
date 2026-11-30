@@ -979,7 +979,7 @@ func (h *Iso18626Handler) ConfirmRequesterMsg(ctx common.ExtendedContext, event 
 }
 
 func handleConfirmReqMsgMissingAncestor(ctx common.ExtendedContext, event events.Event, cause error) (events.EventStatus, *events.EventResult) {
-	ctx.Logger().Warn(InternalFailedToConfirmRequesterMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID)
+	ctx.Logger().Warn(InternalFailedToConfirmRequesterMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 	status := events.EventStatusError
 	resData := events.EventResult{}
 	resData.EventError = &events.EventError{
@@ -1043,7 +1043,7 @@ func suppMsgOkConfirmation() *iso18626.ISO18626Message {
 }
 
 func handleConfirmSuppMsgMissingAncestor(ctx common.ExtendedContext, event events.Event, cause error) (events.EventStatus, *events.EventResult) {
-	ctx.Logger().Warn(InternalFailedToConfirmSupplierMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID)
+	ctx.Logger().Warn(InternalFailedToConfirmSupplierMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 
 	status := events.EventStatusError
 	resData := events.EventResult{}
@@ -1058,10 +1058,10 @@ func (h *Iso18626Handler) handleConfirmSupplierMsgTask(ctx common.ExtendedContex
 	waitRequestId string, supplierIllMsg *iso18626.ISO18626Message, supplierResult events.EventResult) (events.EventStatus, *events.EventResult) {
 	status := events.EventStatusSuccess
 	resData := events.EventResult{}
-	cResp, err := h.confirmRequesterResponse(ctx, event.IllTransactionID, waitRequestId, supplierIllMsg, supplierResult)
+	cResp, err := h.confirmRequesterResponse(ctx, event.IllTransactionID.String, waitRequestId, supplierIllMsg, supplierResult)
 	resData.IncomingMessage = cResp
 	if err != nil {
-		ctx.Logger().Error(InternalFailedToConfirmSupplierMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID)
+		ctx.Logger().Error(InternalFailedToConfirmSupplierMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 		status = events.EventStatusError
 		resData.EventError = &events.EventError{
 			Message: InternalFailedToConfirmSupplierMessage,
@@ -1075,10 +1075,10 @@ func (h *Iso18626Handler) handleConfirmRequesterMsgTask(ctx common.ExtendedConte
 	waitRequestId string, requesterIllMsg *iso18626.ISO18626Message, supplierResult events.EventResult) (events.EventStatus, *events.EventResult) {
 	status := events.EventStatusSuccess
 	resData := events.EventResult{}
-	cResp, err := h.confirmSupplierResponse(ctx, event.IllTransactionID, waitRequestId, requesterIllMsg, supplierResult)
+	cResp, err := h.confirmSupplierResponse(ctx, event.IllTransactionID.String, waitRequestId, requesterIllMsg, supplierResult)
 	resData.IncomingMessage = cResp
 	if err != nil {
-		ctx.Logger().Error(InternalFailedToConfirmRequesterMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID)
+		ctx.Logger().Error(InternalFailedToConfirmRequesterMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 		status = events.EventStatusError
 		resData.EventError = &events.EventError{
 			Message: InternalFailedToConfirmRequesterMessage,
