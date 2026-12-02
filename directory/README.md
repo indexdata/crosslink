@@ -204,7 +204,7 @@ priority to `5` replaces that library's priority with `5`.
 
 Updates synchronize complete aggregates, rather than patching individual fields.
 For entries, submitted symbols, endpoints, addresses, closures, and configurations
-replace the existing values; owned child IDs can change. An empty collection
+replace the existing values; closure IDs can change. An empty collection
 removes its existing contents, and a `null` configuration removes that
 configuration. Entry imports do not change tier or network memberships; import
 the corresponding tier or network to replace its full membership list.
@@ -279,12 +279,16 @@ Run `make generate` before invoking `go build` or `go test` directly.
 See [Host LMS and catalog profiles](host-profiles.md) for `lmsConfig.vendor`,
 `catalogConfig.profile`, precedence, parser overrides, diagnostics and migration.
 
-## Directory entry symbols
+## Directory entry symbols, endpoints and addresses
 
-When patching entry symbols, omit `id` to create a new symbol. A supplied `id`
-must identify an existing symbol owned by the entry being patched; unknown or
-foreign IDs return HTTP 400 and roll back the entire PATCH. Symbols cannot be
-moved between entries through the API.
+Symbols, service endpoints and addresses have no IDs in the API. A symbol is
+identified by its authority and symbol, and that pair is unique across the
+directory. A PATCH that includes `symbols`, `endpoints` or `addresses` replaces
+the whole list, and `null` or `[]` empties it. A symbol that is listed twice or
+held by another entry returns HTTP 400 and rolls back the entire PATCH.
+
+Reads keep each list in a stable order where practical, but the order is not
+part of the API.
 
 Application writes lock the owner entry before modifying its symbols. Direct
 SQL maintenance must follow the same order; the search trigger alone cannot

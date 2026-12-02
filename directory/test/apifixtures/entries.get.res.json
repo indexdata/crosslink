@@ -9,21 +9,17 @@
       "type":"Institution",
       "parent":"00000000-0000-0000-0000-000000000004",
       "symbols": [
-        "<<UNORDERED>>",
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000001",
           "symbol": "ANINST"
         },
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000002",
           "symbol": "ANINSTTOO"
         }
       ],
       "endpoints": [
         {
-          "id": "00000000-0000-0000-0000-000000000001",
           "name": "Primary",
           "type": "ISO18626",
           "address": "https://whatever.host.tld/path"
@@ -52,7 +48,6 @@
       "symbols": [
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000003",
           "symbol": "ANCONS"
         }
       ]
@@ -64,24 +59,21 @@
       "type":"Institution",
       "parent":"00000000-0000-0000-0000-000000000004",
       "addresses": [
-        "<<UNORDERED>>",
         {
-          "id": "00000003-0000-0000-0000-000000000001",
+          "type": "Billing",
+          "addressComponents": [
+            {"seq": 0, "type": "Thoroughfare", "value": "Musterstraße 99"},
+            {"seq": 1, "type": "Locality", "value": "München"},
+            {"seq": 2, "type": "PostalCode", "value": "80331"}
+          ]
+        },
+        {
           "type": "Default",
           "addressComponents": [
             {"seq": 0, "type": "Thoroughfare", "value": "Unter den Linden 1"},
             {"seq": 1, "type": "Locality", "value": "Berlin"},
             {"seq": 2, "type": "PostalCode", "value": "10117"},
             {"seq": 3, "type": "CountryCode", "value": "DE"}
-          ]
-        },
-        {
-          "id": "00000003-0000-0000-0000-000000000002",
-          "type": "Billing",
-          "addressComponents": [
-            {"seq": 0, "type": "Thoroughfare", "value": "Musterstraße 99"},
-            {"seq": 1, "type": "Locality", "value": "München"},
-            {"seq": 2, "type": "PostalCode", "value": "80331"}
           ]
         }
       ]

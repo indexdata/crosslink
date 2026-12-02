@@ -629,7 +629,7 @@ func TestEntryLendersOfLastResortValidation(t *testing.T) {
 		resetDb()
 		body := `{
 			"symbols":[
-				{"id":"60000000-0000-0000-0000-000000000001","authority":"TEST","symbol":"ANINST"},
+				{"authority":"TEST","symbol":"ANINST"},
 				{"authority":"isil","symbol":"new-lender"}
 			],
 			"illConfig":{"lendersOfLastResort":[{"authority":"ISIL","symbol":"NEW-LENDER"}]}
@@ -651,7 +651,7 @@ func TestEntryLendersOfLastResortValidation(t *testing.T) {
 	t.Run("patch rejects lender symbol removed in same transaction and rolls back", func(t *testing.T) {
 		resetDb()
 		body := `{
-			"symbols":[{"id":"60000000-0000-0000-0000-000000000001","authority":"TEST","symbol":"RENAMED"}],
+			"symbols":[{"authority":"TEST","symbol":"RENAMED"}],
 			"illConfig":{"lendersOfLastResort":[{"authority":"TEST","symbol":"ANINST"}]}
 		}`
 		res, data := jsonReq(t, http.MethodPatch, "/entries/by-id/00000000-0000-0000-0000-000000000002", body, headers)
@@ -662,12 +662,12 @@ func TestEntryLendersOfLastResortValidation(t *testing.T) {
 			t.Fatalf("unexpected validation response: %s", data)
 		}
 
-		var symbol string
-		if err := dbpool.QueryRow(context.Background(), "SELECT symbol FROM symbols WHERE id = $1", "60000000-0000-0000-0000-000000000001").Scan(&symbol); err != nil {
-			t.Fatalf("failed to fetch symbol after rejected PATCH: %v", err)
+		var symbols []string
+		if err := dbpool.QueryRow(context.Background(), "SELECT array_agg(symbol ORDER BY symbol) FROM symbols WHERE owner = $1", "00000000-0000-0000-0000-000000000002").Scan(&symbols); err != nil {
+			t.Fatalf("failed to fetch symbols after rejected PATCH: %v", err)
 		}
-		if symbol != "ANINST" {
-			t.Fatalf("expected rejected PATCH to roll back symbol change, got %s", symbol)
+		if !reflect.DeepEqual(symbols, []string{"ANINST", "ANINSTTOO"}) {
+			t.Fatalf("expected rejected PATCH to roll back symbol changes, got %v", symbols)
 		}
 	})
 

@@ -9,21 +9,17 @@
       "type":"Institution",
       "parent":"00000000-0000-0000-0000-000000000004",
       "symbols": [
-        "<<UNORDERED>>",
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000001",
           "symbol": "ANINST"
         },
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000002",
           "symbol": "ANINSTTOO"
         }
       ],
       "endpoints": [
         {
-          "id": "00000000-0000-0000-0000-000000000001",
           "name": "Primary",
           "type": "ISO18626",
           "address": "https://whatever.host.tld/path"
@@ -52,7 +48,6 @@
       "symbols": [
         {
           "authority": "TEST",
-          "id": "60000000-0000-0000-0000-000000000003",
           "symbol": "ANCONS"
         }
       ]
