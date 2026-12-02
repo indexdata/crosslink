@@ -2181,7 +2181,9 @@ components:
                 closures of its parent institution and consortium, sorted by
                 startDate; each closure's entry names the entry that stores it.
                 With resolve-inherit=false only the entry's own closures are
-                returned. Closures are managed through /closures.
+                returned. Closures are calendar dates; an inherited closure does
+                not carry its owner's time zone and applies in the reading
+                entry's timeZone. Closures are managed through /closures.
               items:
                 $ref: '#/components/schemas/Closure'
               x-inheritance-root: Consortium

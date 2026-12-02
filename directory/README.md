@@ -430,7 +430,14 @@ and consortium, then sorted by `startDate` (then `endDate` and ID). Each closure
 C1 and C2, an institution with C3 and C4 and a branch with C5 read as
 `[C1, C2]`, `[C1, C2, C3, C4]` and `[C1, C2, C3, C4, C5]`, in date order.
 `resolve-inherit=false` returns only the entry's own closures, and the
-`/closures` endpoints are unaffected by inheritance. Do not import a merged
+`/closures` endpoints are unaffected by inheritance.
+
+Closures are calendar dates without a time zone, and an inherited closure does
+not carry the time zone of the entry that stores it. The broker applies each
+closure from the start of `startDate` to the end of `endDate` in the reading
+entry's own `timeZone`, or in the broker's local time zone when that is unset.
+`timeZone` itself is not inherited, so a branch without one uses the broker's
+time zone even for closures inherited from its institution. Do not import a merged
 read: inherited closures would be copied into the entry.
 
 Closures are never filtered or paged in entry reads: every closure the entry

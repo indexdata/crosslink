@@ -31,7 +31,9 @@
   honours consortium and institution closures once its peer cache refreshes.
   The new `x-inherit-lists` annotation (`hide`, the default, or `merge`) selects
   how an inherited array combines with its ancestors' arrays. Entry reads return
-  every stored and inherited closure, including past ones. Migration
+  every stored and inherited closure, including past ones. Inherited closures
+  carry no time zone: the broker applies them in each supplier's own `timeZone`
+  (which is not inherited), or its local time zone when that is unset. Migration
   `029_closures_entry_index` indexes closures by entry.
 - The migration export no longer copies the tenant's NCIP and ILL settings onto
   branches; branches inherit them. Branch records exported by earlier versions keep
