@@ -326,6 +326,11 @@ SELECT * FROM closures
   LIMIT sqlc.arg('limit')
   OFFSET sqlc.arg('offset');
 
+-- name: ListClosuresByEntries :many
+SELECT * FROM closures
+  WHERE entry = ANY(@entries::uuid[])
+  ORDER BY start_date, end_date, id;
+
 -- name: ListEntryNetworks :many
 SELECT * FROM entry_networks
   WHERE (

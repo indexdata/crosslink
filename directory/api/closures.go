@@ -74,15 +74,7 @@ func (a ApiImpl) GetClosure(ctx context.Context, request GetClosureRequestObject
 		}
 	}
 
-	closureResponse := Closure{
-		Id:        &closure.ID,
-		StartDate: *PgTimestampToDatePtr(closure.StartDate),
-		EndDate:   *PgTimestampToDatePtr(closure.EndDate),
-		Reason:    closure.Reason,
-		Entry:     closure.Entry,
-	}
-
-	return GetClosure200JSONResponse(closureResponse), nil
+	return GetClosure200JSONResponse(closureFromRow(closure)), nil
 }
 
 func (a ApiImpl) GetClosures(ctx context.Context, request GetClosuresRequestObject) (GetClosuresResponseObject, error) {
@@ -107,14 +99,7 @@ func (a ApiImpl) GetClosures(ctx context.Context, request GetClosuresRequestObje
 	closures := make([]Closure, 0, len(rows))
 
 	for _, row := range rows {
-		closure := Closure{
-			Id:        &row.ID,
-			StartDate: *PgTimestampToDatePtr(row.StartDate),
-			EndDate:   *PgTimestampToDatePtr(row.EndDate),
-			Reason:    row.Reason,
-			Entry:     row.Entry,
-		}
-		closures = append(closures, closure)
+		closures = append(closures, closureFromRow(row))
 	}
 
 	resp := ClosuresResponse{
@@ -185,4 +170,16 @@ func (a ApiImpl) UpdateClosure(ctx context.Context, request UpdateClosureRequest
 	}
 
 	return UpdateClosure204Response{}, nil
+}
+
+// closureFromRow converts a stored closure to its API representation. The
+// closures table requires both dates.
+func closureFromRow(row db.Closure) Closure {
+	return Closure{
+		Id:        &row.ID,
+		StartDate: *PgTimestampToDatePtr(row.StartDate),
+		EndDate:   *PgTimestampToDatePtr(row.EndDate),
+		Reason:    row.Reason,
+		Entry:     row.Entry,
+	}
 }
