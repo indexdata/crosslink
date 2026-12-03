@@ -1,7 +1,6 @@
 {
   "addresses": [
     {
-      "id": "00000003-0000-0000-0000-000000000001",
       "type": "Default",
       "addressComponents": [
         {"seq": 0, "type": "Thoroughfare", "value": "Unter den Linden 1"},

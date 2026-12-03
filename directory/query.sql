@@ -97,61 +97,33 @@ INSERT INTO symbols (
 )
 RETURNING *;
 
--- name: UpdateOwnedSymbol :one
-UPDATE symbols SET
-  symbol = @symbol,
-  authority = @authority
-WHERE id = @id AND owner = @owner
-RETURNING *;
-
--- name: DeleteOtherOwnedSymbols :exec
-DELETE FROM symbols WHERE owner = @owner AND ID <> ALL(@ids::uuid[]);
-
 -- name: DeleteAllOwnedSymbols :exec
 DELETE FROM symbols WHERE owner = @owner;
 
 
--- name: UpsertServiceEndpoint :one
+-- name: CreateServiceEndpoint :one
 INSERT INTO service_endpoints (
-  id, entry, name, type, address
+  entry, name, type, address
 ) VALUES (
-  coalesce(sqlc.narg('id'), gen_random_uuid()),
   @entry,
   @name,
   @type,
   @address
 )
-ON CONFLICT (id) DO UPDATE SET
-  entry = @entry,
-  name = @name,
-  type = @type,
-  address = @address
-WHERE service_endpoints.id = sqlc.narg('id')
 RETURNING *;
-
--- name: DeleteOtherOwnedServiceEndpoints :exec
-DELETE FROM service_endpoints WHERE entry = @entry AND ID <> ALL(@ids::uuid[]);
 
 -- name: DeleteAllOwnedServiceEndpoints :exec
 DELETE FROM service_endpoints WHERE entry = @entry;
 
 
--- name: UpsertAddress :one
+-- name: CreateAddress :one
 INSERT INTO addresses (
-  id, entry, type
+  entry, type
 ) VALUES (
-  coalesce(sqlc.narg('id'), gen_random_uuid()),
   @entry,
   @type
 )
-ON CONFLICT (id) DO UPDATE SET
-  entry = @entry,
-  type = @type
-WHERE addresses.id = sqlc.narg('id')
 RETURNING *;
-
--- name: DeleteOtherOwnedAddresses :exec
-DELETE FROM addresses WHERE entry = @entry AND ID <> ALL(@ids::uuid[]);
 
 -- name: DeleteAllOwnedAddresses :exec
 DELETE FROM addresses WHERE entry = @entry;
@@ -167,9 +139,6 @@ INSERT INTO address_components (
   @value
 )
 RETURNING *;
-
--- name: DeleteAllOwnedAddressComponents :exec
-DELETE FROM address_components WHERE address = @address;
 
 -- name: CreateTier :one
 INSERT INTO tiers (

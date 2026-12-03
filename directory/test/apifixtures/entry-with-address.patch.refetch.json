@@ -5,9 +5,7 @@
   "type":"Institution",
   "parent":"00000000-0000-0000-0000-000000000004",
   "addresses": [
-    "<<UNORDERED>>",
     {
-      "id": "00000003-0000-0000-0000-000000000001",
       "type": "Default",
       "addressComponents": [
         {"seq": 0, "type": "Thoroughfare", "value": "Unter den Linden 1"},
@@ -17,7 +15,6 @@
       ]
     },
     {
-      "id": "<<PRESENCE>>",
       "type": "Shipping",
       "addressComponents": [
         {"seq": 0, "type": "Thoroughfare", "value": "Hauptstraße 42"},

@@ -2758,17 +2758,20 @@ components:
             - $ref: '#/components/schemas/DiscoveryConfigPatch'
             - type: "null"
         symbols:
+          description: Replaces the entry's whole list of symbols. Null removes them all.
           type: [array, "null"]
           items:
-            $ref: '#/components/schemas/SymbolPatch'
+            $ref: '#/components/schemas/SymbolProperties'
         endpoints:
+          description: Replaces the entry's whole list of service endpoints. Null removes them all.
           type: [array, "null"]
           items:
-            $ref: '#/components/schemas/ServiceEndpointPatch'
+            $ref: '#/components/schemas/ServiceEndpointProperties'
         addresses:
+          description: Replaces the entry's whole list of addresses. Null removes them all.
           type: [array, "null"]
           items:
-            $ref: '#/components/schemas/AddressPatch'
+            $ref: '#/components/schemas/AddressProperties'
         closures:
           type: [array, "null"]
           items:
@@ -3082,11 +3085,6 @@ components:
         - symbol
         - authority
       properties:
-        id:
-          readOnly: true
-          type: string
-          format: uuid
-          description: Unique id
         symbol:
           type: string
           minLength: 1
@@ -3098,28 +3096,6 @@ components:
     Symbol:
       allOf:
         - $ref: '#/components/schemas/SymbolProperties'
-        - type: object
-          required:
-            - id
-    SymbolPatch:
-      type: object
-      additionalProperties: false
-      required:
-        - symbol
-        - authority
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Existing symbol ID owned by the entry being patched. Omit to create a new symbol. Unknown or foreign IDs return HTTP 400; symbols cannot be moved between entries.
-        symbol:
-          type: string
-          minLength: 1
-          description: Uppercase string
-        authority:
-          type: string
-          minLength: 1
-          description: Uppercase string
 
     ServiceEndpointProperties:
       type: object
@@ -3129,11 +3105,6 @@ components:
         - type
         - address
       properties:
-        id:
-          readOnly: true
-          type: string
-          format: uuid
-          description: Unique id
         name:
           type: string
         type:
@@ -3143,27 +3114,6 @@ components:
     ServiceEndpoint:
       allOf:
         - $ref: '#/components/schemas/ServiceEndpointProperties'
-        - type: object
-          required:
-            - id
-    ServiceEndpointPatch:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-        - type
-        - address
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique id
-        name:
-          type: string
-        type:
-          type: string
-        address:
-          type: string
 
     AddressComponent:
       type: object
@@ -3184,6 +3134,7 @@ components:
 
     AddressProperties:
       type: object
+      additionalProperties: false
       required:
         - type
       properties:
@@ -3195,27 +3146,6 @@ components:
             $ref: '#/components/schemas/AddressComponent'
     Address:
       allOf:
-        - required:
-          - id
-          - entry
-          properties:
-            id:
-              readOnly: true
-              type: string
-              format: uuid
-              description: Unique id
-            entry:
-              readOnly: true
-              type: string
-              format: uuid
-        - $ref: '#/components/schemas/AddressProperties'
-    AddressPatch:
-      allOf:
-        - properties:
-            id:
-              type: string
-              format: uuid
-              description: Unique id
         - $ref: '#/components/schemas/AddressProperties'
 
     ClosureProperties:

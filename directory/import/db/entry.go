@@ -22,7 +22,7 @@ const (
 	importLockRetryBaseWait    = 10 * time.Millisecond
 )
 
-const entrySymbolUniqueConstraint = "symbols_authority_symbol_key"
+const entrySymbolUniqueConstraint = "symbols_pkey"
 
 var errImportEntryMappingChanged = errors.New("entry symbol mapping changed while acquiring import locks")
 
@@ -364,7 +364,7 @@ func replaceEntryChildren(ctx context.Context, queries *db.Queries, entryID uuid
 		return err
 	}
 	for _, endpoint := range data.Endpoints {
-		if _, err := queries.UpsertServiceEndpoint(ctx, db.UpsertServiceEndpointParams{Entry: entryID, Name: endpoint.Name, Type: endpoint.Type, Address: endpoint.Address}); err != nil {
+		if _, err := queries.CreateServiceEndpoint(ctx, db.CreateServiceEndpointParams{Entry: entryID, Name: endpoint.Name, Type: endpoint.Type, Address: endpoint.Address}); err != nil {
 			return err
 		}
 	}
@@ -372,7 +372,7 @@ func replaceEntryChildren(ctx context.Context, queries *db.Queries, entryID uuid
 		return err
 	}
 	for _, address := range data.Addresses {
-		created, err := queries.UpsertAddress(ctx, db.UpsertAddressParams{Entry: entryID, Type: address.Type})
+		created, err := queries.CreateAddress(ctx, db.CreateAddressParams{Entry: entryID, Type: address.Type})
 		if err != nil {
 			return err
 		}

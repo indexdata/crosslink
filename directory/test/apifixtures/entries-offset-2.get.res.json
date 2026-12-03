@@ -7,24 +7,21 @@
       "type":"Institution",
       "parent":"00000000-0000-0000-0000-000000000004",
       "addresses": [
-        "<<UNORDERED>>",
         {
-          "id": "00000003-0000-0000-0000-000000000001",
+          "type": "Billing",
+          "addressComponents": [
+            {"seq": 0, "type": "Thoroughfare", "value": "Musterstraße 99"},
+            {"seq": 1, "type": "Locality", "value": "München"},
+            {"seq": 2, "type": "PostalCode", "value": "80331"}
+          ]
+        },
+        {
           "type": "Default",
           "addressComponents": [
             {"seq": 0, "type": "Thoroughfare", "value": "Unter den Linden 1"},
             {"seq": 1, "type": "Locality", "value": "Berlin"},
             {"seq": 2, "type": "PostalCode", "value": "10117"},
             {"seq": 3, "type": "CountryCode", "value": "DE"}
-          ]
-        },
-        {
-          "id": "00000003-0000-0000-0000-000000000002",
-          "type": "Billing",
-          "addressComponents": [
-            {"seq": 0, "type": "Thoroughfare", "value": "Musterstraße 99"},
-            {"seq": 1, "type": "Locality", "value": "München"},
-            {"seq": 2, "type": "PostalCode", "value": "80331"}
           ]
         }
       ]

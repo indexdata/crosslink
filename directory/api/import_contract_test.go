@@ -186,7 +186,7 @@ func TestSharedCreationObjectsPreserveImportValidation(t *testing.T) {
 			value:      map[string]any{"authority": "ISIL", "symbol": "ABC", "unknown": true},
 		},
 		{
-			name:       "import symbol rejects response id",
+			name:       "import symbol rejects an id",
 			schemaName: "ImportSymbolProperties",
 			value:      map[string]any{"authority": "ISIL", "symbol": "ABC", "id": "40b853dd-d1de-4d30-838b-f16c938f80c0"},
 		},
@@ -196,7 +196,7 @@ func TestSharedCreationObjectsPreserveImportValidation(t *testing.T) {
 			value:      map[string]any{"name": "ISO", "type": "ISO18626", "address": "https://example.test", "unknown": true},
 		},
 		{
-			name:       "import service endpoint rejects response id",
+			name:       "import service endpoint rejects an id",
 			schemaName: "ImportServiceEndpointProperties",
 			value:      map[string]any{"name": "ISO", "type": "ISO18626", "address": "https://example.test", "id": "40b853dd-d1de-4d30-838b-f16c938f80c0"},
 		},
@@ -234,26 +234,6 @@ func TestStrictSharedCreationObjectsDoNotRejectComposedModels(t *testing.T) {
 		schemaName string
 		value      any
 	}{
-		{
-			name:       "symbol",
-			schemaName: "Symbol",
-			value:      map[string]any{"id": "40b853dd-d1de-4d30-838b-f16c938f80c0", "authority": "ISIL", "symbol": "ABC"},
-		},
-		{
-			name:       "symbol patch",
-			schemaName: "SymbolPatch",
-			value:      map[string]any{"id": "40b853dd-d1de-4d30-838b-f16c938f80c0", "authority": "ISIL", "symbol": "ABC"},
-		},
-		{
-			name:       "service endpoint",
-			schemaName: "ServiceEndpoint",
-			value:      map[string]any{"id": "40b853dd-d1de-4d30-838b-f16c938f80c0", "name": "ISO", "type": "ISO18626", "address": "https://example.test"},
-		},
-		{
-			name:       "service endpoint patch",
-			schemaName: "ServiceEndpointPatch",
-			value:      map[string]any{"id": "40b853dd-d1de-4d30-838b-f16c938f80c0", "name": "ISO", "type": "ISO18626", "address": "https://example.test"},
-		},
 		{
 			name:       "closure",
 			schemaName: "Closure",

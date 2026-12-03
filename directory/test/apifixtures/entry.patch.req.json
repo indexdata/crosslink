@@ -4,7 +4,7 @@
   "fromEmail":"what@ever.tk",
   "illConfig":{"lendersOfLastResort":[{"authority":"TEST","symbol":"ANCONS"}]},
   "symbols": [
-    {"authority":"TEST","id":"60000000-0000-0000-0000-000000000001","symbol":"INST"}
+    {"authority":"TEST","symbol":"INST"}
   ],
   "endpoints": null
 }
