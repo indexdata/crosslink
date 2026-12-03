@@ -235,7 +235,7 @@ func (a *PatronRequestActionService) handleInvokeAction(ctx common.ExtendedConte
 		return logActionErrorAndReturnResult(ctx, "action not specified", errors.New("action not specified"))
 	}
 	action := *event.EventData.Action
-	pr, err := a.prRepo.GetPatronRequestById(ctx, event.PatronRequestID)
+	pr, err := a.prRepo.GetPatronRequestById(ctx, event.PatronRequestID.String)
 	if err != nil {
 		return logActionErrorAndReturnResult(ctx, "failed to read patron request", err)
 	}
@@ -718,7 +718,7 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 
 		autoEvent := events.Event{
 			ID:              eventID,
-			PatronRequestID: pr.ID,
+			PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
 			EventData:       data,
 		}
 		// Auto actions execute inline here to preserve synchronous state-transition semantics.

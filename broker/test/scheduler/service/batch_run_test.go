@@ -61,7 +61,6 @@ func testBatchRunsIgnoreUntrackedLegacyEvents(t *testing.T, action string) {
 				// child, as can remain after a worker is interrupted.
 				parent := events.SaveEventParams{
 					ID: uuid.NewString(), Timestamp: pgtype.Timestamp{Time: time.Now().Add(-2 * time.Hour), Valid: true},
-					IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
 					EventType: events.EventTypeTask, EventName: events.EventNameInvokeBatchAction,
 					EventStatus: status, EventData: task.ActionData,
 				}
@@ -116,6 +115,10 @@ func testBatchRunsIgnoreUntrackedLegacyEvents(t *testing.T, action string) {
 				list, err = eventRepo.GetBatchActionEvents(appCtx, task.ID)
 				require.NoError(t, err)
 				require.Len(t, list, existingCount+1, "the due occurrence must skip the active manual run")
+				for _, event := range list {
+					require.False(t, event.IllTransactionID.Valid)
+					require.False(t, event.PatronRequestID.Valid)
+				}
 				saved, err = schedRepo.GetScheduledTaskById(appCtx, task.ID, nil)
 				require.NoError(t, err)
 				require.Equal(t, task.Schedule, saved.Schedule)

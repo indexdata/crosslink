@@ -70,7 +70,7 @@ func TestLocateSuppliersLoadBalancingPolicy(t *testing.T) {
 			ad := new(adapter.MockDirectoryLookupAdapter)
 			factory := NewLookupAdapterFactory(repo, ad, tc.symbol, globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), repo, ad, factory)
-			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 			if tc.first == "" {
 				assert.Equal(t, events.EventStatusError, status)
 				assert.Empty(t, repo.savedLocatedSuppliers)

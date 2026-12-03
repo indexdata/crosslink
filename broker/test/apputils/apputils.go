@@ -76,14 +76,13 @@ func GetEventIdWithData(t *testing.T, eventRepo events.EventRepo, illId string, 
 	eventId := uuid.New().String()
 	_, err := eventRepo.SaveEvent(common.CreateExtCtxWithArgs(context.Background(), nil), events.SaveEventParams{
 		ID:               eventId,
-		IllTransactionID: illId,
+		IllTransactionID: pgtype.Text{String: illId, Valid: true},
 		Timestamp:        GetNow(),
 		EventType:        eventType,
 		EventName:        eventName,
 		EventStatus:      status,
 		EventData:        data,
 		LastSignal:       string(events.SignalTaskCreated),
-		PatronRequestID:  events.DEFAULT_PATRON_REQUEST_ID,
 	})
 
 	if err != nil {

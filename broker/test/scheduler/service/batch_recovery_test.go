@@ -95,12 +95,12 @@ func TestInterruptedBatchRequiresManualRerunAfterRestart(t *testing.T) {
 		bus.HandleEventCreated(events.EventNameInvokeBatchAction, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
 			started <- event
 			scoped := events.WithContext(bus, ctx)
-			queued, err := scoped.CreateTask(events.DEFAULT_PATRON_REQUEST_ID, events.EventNameInvokeAction, events.EventData{}, events.EventDomainPatronRequest, &event.ID, events.SignalInline)
+			queued, err := scoped.CreateTask("", events.EventNameInvokeAction, events.EventData{}, events.EventDomainScheduler, &event.ID, events.SignalInline)
 			if err != nil {
 				children <- inlineTasks{err: err}
 				return
 			}
-			processing, err := scoped.CreateTask(events.DEFAULT_PATRON_REQUEST_ID, events.EventNameInvokeAction, events.EventData{}, events.EventDomainPatronRequest, &event.ID, events.SignalInline)
+			processing, err := scoped.CreateTask("", events.EventNameInvokeAction, events.EventData{}, events.EventDomainScheduler, &event.ID, events.SignalInline)
 			if err == nil {
 				_, err = scoped.BeginTask(processing, events.SignalObservers)
 			}
@@ -181,7 +181,7 @@ func TestBatchRunTracksGenericChildren(t *testing.T) {
 	startBatchTestBus(t, func(bus *events.PostgresEventBus) {
 		bus.HandleEventCreated(events.EventNameInvokeBatchAction, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
 			_, _ = bus.ProcessTask(ctx, event, events.SignalConsumers, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
-				_, err := events.WithContext(bus, ctx).CreateTask(event.IllTransactionID, events.EventNameSendNotification, events.EventData{}, events.EventDomainIllTransaction, &event.ID, events.SignalConsumers)
+				_, err := events.WithContext(bus, ctx).CreateTask("", events.EventNameSendNotification, events.EventData{}, events.EventDomainScheduler, &event.ID, events.SignalConsumers)
 				if err != nil {
 					return events.NewErrorResult("create test child", err.Error())
 				}
@@ -191,7 +191,7 @@ func TestBatchRunTracksGenericChildren(t *testing.T) {
 		bus.HandleEventCreated(events.EventNameSendNotification, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
 			_, _ = bus.ProcessTask(ctx, event, events.SignalAll, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
 				childStarted <- event
-				_, err := events.WithContext(bus, ctx).CreateNoticeWithParent(event.IllTransactionID, events.EventNameRequestReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainIllTransaction, &event.ID, events.SignalConsumers)
+				_, err := events.WithContext(bus, ctx).CreateNoticeWithParent("", events.EventNameRequestReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainScheduler, &event.ID, events.SignalConsumers)
 				if err != nil {
 					return events.NewErrorResult("create test notice", err.Error())
 				}
@@ -281,7 +281,7 @@ func TestExpiredChildIsFencedWhileSiblingFinishes(t *testing.T) {
 				for _, note := range []string{"expired", "slow"} {
 					data := e.EventData
 					data.Note = note
-					_, err := bus.CreateTask(events.DEFAULT_PATRON_REQUEST_ID, events.EventNameInvokeBackgroundAction, data, events.EventDomainPatronRequest, &e.ID, events.SignalConsumers)
+					_, err := bus.CreateTask("", events.EventNameInvokeBackgroundAction, data, events.EventDomainScheduler, &e.ID, events.SignalConsumers)
 					if err != nil {
 						return events.NewErrorResult("create test child", err.Error())
 					}
@@ -292,7 +292,7 @@ func TestExpiredChildIsFencedWhileSiblingFinishes(t *testing.T) {
 		bus.HandleEventCreated(events.EventNameInvokeBackgroundAction, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
 			if event.EventData.Note == "expired" {
 				deadStarted <- event
-				inline, err := bus.CreateTask(event.PatronRequestID, events.EventNameInvokeAction, event.EventData, events.EventDomainPatronRequest, &event.ID, events.SignalInline)
+				inline, err := bus.CreateTask("", events.EventNameInvokeAction, event.EventData, events.EventDomainScheduler, &event.ID, events.SignalInline)
 				args := ctx.LoggerArgs()
 				staleCtx := common.CreateExtCtxWithArgs(context.WithoutCancel(ctx), &args)
 				inlineCreated <- interruptedChild{inline: inline, ctx: staleCtx, err: err}
@@ -342,7 +342,7 @@ func TestExpiredChildIsFencedWhileSiblingFinishes(t *testing.T) {
 	runSavedBatch(t, task.ID, http.StatusConflict)
 	requireBatchEventStatus(t, live.ID, events.EventStatusProcessing)
 
-	_, err := first.CreateTask(dead.PatronRequestID, events.EventNameInvokeAction, dead.EventData, events.EventDomainPatronRequest, &dead.ID, events.SignalInline)
+	_, err := first.CreateTask("", events.EventNameInvokeAction, dead.EventData, events.EventDomainScheduler, &dead.ID, events.SignalInline)
 	require.ErrorIs(t, err, repo.ErrBatchLeaseLost)
 	_, err = events.WithContext(first, child.ctx).CompleteTask(dead.ID, nil, events.EventStatusSuccess, events.SignalConsumers)
 	require.ErrorIs(t, err, repo.ErrBatchLeaseLost)

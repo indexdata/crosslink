@@ -342,7 +342,7 @@ func TestMessageRequesterCompleteWithError(t *testing.T) {
 
 	illId := createIllTrans(t, illRepo, "", "ISIL:REQ4", string(iso18626.TypeActionReceived), "ISIL:RESP4")
 	eventBus.HandleTaskCompleted(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if event.IllTransactionID == illId {
+		if event.IllTransactionID.String == illId {
 			completedTask = append(completedTask, event)
 		}
 	})

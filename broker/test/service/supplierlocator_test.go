@@ -32,13 +32,13 @@ func TestLocateSuppliersAndSelect(t *testing.T) {
 	illTrId := createIllTransaction(t, illRepo, "return-ISIL:SUP-TEST-1")
 	var completedLocateSuppliers []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			completedLocateSuppliers = append(completedLocateSuppliers, event)
 		}
 	})
 	var completedSelectSupplier []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameSelectSupplier, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			completedSelectSupplier = append(completedSelectSupplier, event)
 		}
 	})
@@ -110,13 +110,13 @@ func TestLocateSuppliersNoUpdate(t *testing.T) {
 	var completedLocateSuppliers []events.Event
 	illTrId := createIllTransaction(t, illRepo, "return-ISIL:NOCHANGE")
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if event.IllTransactionID == illTrId {
+		if event.IllTransactionID.String == illTrId {
 			completedLocateSuppliers = append(completedLocateSuppliers, event)
 		}
 	})
 	var completedSelect []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameSelectSupplier, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if event.IllTransactionID == illTrId {
+		if event.IllTransactionID.String == illTrId {
 			completedSelect = append(completedSelect, event)
 		}
 	})
@@ -187,7 +187,7 @@ func TestLocateSuppliersOrder(t *testing.T) {
 	illTrId := createIllTransaction(t, illRepo, "LOANED;LOANED")
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			completedTask = append(completedTask, event)
 		}
 	})
@@ -294,7 +294,7 @@ func TestLocateSuppliersTaskAlreadyInProgress(t *testing.T) {
 	illTrId := createIllTransaction(t, illRepo, "sup-test-1")
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			completedTask = append(completedTask, event)
 		}
 	})
@@ -366,13 +366,13 @@ func TestLocateSuppliersErrors(t *testing.T) {
 			illTrId := createIllTransaction(t, illRepo, tt.supReqId)
 			var completedTask []events.Event
 			eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-				if illTrId == event.IllTransactionID {
+				if illTrId == event.IllTransactionID.String {
 					completedTask = append(completedTask, event)
 				}
 			})
 			var messageRequester []events.Event
 			eventBus.HandleEventCreated(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-				if illTrId == event.IllTransactionID {
+				if illTrId == event.IllTransactionID.String {
 					messageRequester = append(messageRequester, event)
 				}
 			})
@@ -437,13 +437,13 @@ func TestSelectSupplierErrors(t *testing.T) {
 			illTrId := apptest.GetIllTransId(t, illRepo)
 			var completedTask []events.Event
 			eventBus.HandleTaskCompleted(events.EventNameSelectSupplier, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-				if illTrId == event.IllTransactionID {
+				if illTrId == event.IllTransactionID.String {
 					completedTask = append(completedTask, event)
 				}
 			})
 			var messageRequester []events.Event
 			eventBus.HandleEventCreated(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-				if illTrId == event.IllTransactionID {
+				if illTrId == event.IllTransactionID.String {
 					messageRequester = append(messageRequester, event)
 				}
 			})
@@ -484,7 +484,7 @@ func TestCreatePeerFromDirectoryResponse(t *testing.T) {
 	illTrId := createIllTransaction(t, illRepo, "return-"+supSymbol)
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			completedTask = append(completedTask, event)
 		}
 	})
@@ -538,7 +538,7 @@ func TestUnfilledMessageWithReason(t *testing.T) {
 	apptest.CreateLocatedSupplier(t, illRepo, illTrId, sup.ID, supSymbol, string(iso18626.TypeStatusUnfilled))
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			appCtx.Logger().Info("Added completed task")
 			completedTask = append(completedTask, event)
 		}
@@ -619,7 +619,7 @@ func TestUnfilledMessageWithReason_BrokerModeOpaque(t *testing.T) {
 	apptest.CreateLocatedSupplier(t, illRepo, illTrId, sup.ID, supSymbol, string(iso18626.TypeStatusUnfilled))
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			appCtx.Logger().Info("Added completed task")
 			completedTask = append(completedTask, event)
 		}
@@ -698,7 +698,7 @@ func TestLocalSupplyToAlmaPeer(t *testing.T) {
 	}
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			appCtx.Logger().Info("Added completed task")
 			completedTask = append(completedTask, event)
 		}
@@ -765,7 +765,7 @@ func TestSupplyMainAndBranch(t *testing.T) {
 	}
 	var completedTask []events.Event
 	eventBus.HandleTaskCompleted(events.EventNameLocateSuppliers, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if illTrId == event.IllTransactionID {
+		if illTrId == event.IllTransactionID.String {
 			appCtx.Logger().Info("Added completed task")
 			completedTask = append(completedTask, event)
 		}

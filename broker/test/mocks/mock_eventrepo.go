@@ -8,6 +8,7 @@ import (
 	"github.com/indexdata/crosslink/broker/events"
 	test "github.com/indexdata/crosslink/broker/test/utils"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/mock"
 )
 
@@ -33,7 +34,7 @@ func (r *MockEventRepositorySuccess) GetEvent(ctx common.ExtendedContext, id str
 	case "t-1-n":
 		return events.Event{
 			ID:               id,
-			IllTransactionID: uuid.New().String(),
+			IllTransactionID: pgtype.Text{String: uuid.New().String(), Valid: true},
 			Timestamp:        test.GetNow(),
 			EventType:        events.EventTypeTask,
 			EventName:        events.EventNameRequestReceived,
@@ -42,7 +43,7 @@ func (r *MockEventRepositorySuccess) GetEvent(ctx common.ExtendedContext, id str
 	case "t-1-p":
 		return events.Event{
 			ID:               id,
-			IllTransactionID: uuid.New().String(),
+			IllTransactionID: pgtype.Text{String: uuid.New().String(), Valid: true},
 			Timestamp:        test.GetNow(),
 			EventType:        events.EventTypeTask,
 			EventName:        events.EventNameRequestReceived,
@@ -51,7 +52,7 @@ func (r *MockEventRepositorySuccess) GetEvent(ctx common.ExtendedContext, id str
 	default:
 		return events.Event{
 			ID:               id,
-			IllTransactionID: uuid.New().String(),
+			IllTransactionID: pgtype.Text{String: uuid.New().String(), Valid: true},
 			Timestamp:        test.GetNow(),
 			EventType:        events.EventTypeNotice,
 			EventName:        events.EventNameRequesterMsgReceived,
@@ -89,14 +90,14 @@ func (r *MockEventRepositorySuccess) GetBatchActionEvents(ctx common.ExtendedCon
 func (r *MockEventRepositorySuccess) GetLatestRequestEventByAction(ctx common.ExtendedContext, illTransId string, action string) (events.Event, error) {
 	return events.Event{
 		ID:               uuid.New().String(),
-		IllTransactionID: illTransId,
+		IllTransactionID: pgtype.Text{String: illTransId, Valid: true},
 	}, nil
 }
 
 func (r *MockEventRepositorySuccess) GetPatronRequestEvents(ctx common.ExtendedContext, id string) ([]events.Event, error) {
 	return []events.Event{{
 		ID:              uuid.New().String(),
-		PatronRequestID: id,
+		PatronRequestID: pgtype.Text{String: id, Valid: true},
 	}}, nil
 }
 

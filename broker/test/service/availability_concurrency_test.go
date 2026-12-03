@@ -135,7 +135,7 @@ func testAvailabilityConcurrentUpdate(t *testing.T, phase, change string, lookup
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		locator.CheckAvailability(ctx, events.Event{ID: uuid.NewString(), IllTransactionID: trans.ID})
+		locator.CheckAvailability(ctx, events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: trans.ID, Valid: true}})
 	}()
 	select {
 	case <-barrier.reached:
@@ -241,7 +241,7 @@ func TestLocalPolicyReadinessRetry(t *testing.T) {
 		if fails {
 			lookup.Err = errors.New("catalog unavailable")
 		}
-		locator.CheckAvailability(ctx, events.Event{ID: uuid.NewString(), IllTransactionID: trans.ID})
+		locator.CheckAvailability(ctx, events.Event{ID: uuid.NewString(), IllTransactionID: pgtype.Text{String: trans.ID, Valid: true}})
 		workflow.OnCheckAvailabilityComplete(ctx, bus.completed)
 		rows, _, err := illRepo.GetLocatedSuppliersByIllTransaction(ctx, trans.ID)
 		require.NoError(t, err)

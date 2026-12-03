@@ -155,7 +155,7 @@ func TestCheckAvailabilityWithoutConfiguration(t *testing.T) {
 	)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, result := locator.checkAvailability(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.NotNil(t, result) {
@@ -444,7 +444,7 @@ func TestGetNextSupplierClosedEventFailed(t *testing.T) {
 	mockIllRepo.On("GetPeerById", peerId).Return(ill_db.Peer{CustomData: data}, nil)
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.ApiDirectory), "", globalSources(new(catalog.SruLookupAdapter)), new(catalog.LookupAdapterCreatorImpl))
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.ApiDirectory), lookupAdapterFactory)
-	status, result := locator.selectSupplier(appCtx, events.Event{IllTransactionID: "1"})
+	status, result := locator.selectSupplier(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.Equal(t, [][]string{{"ISIL:SUP"}}, mockIllRepo.refreshSymbols)
@@ -479,7 +479,7 @@ func TestLocateSuppliersDeduplicatesHoldingSymbolsForDirectoryLookup(t *testing.
 
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, [][]string{{"ISIL:SUP1", "ISIL:SUP2"}}, mockIllRepo.refreshSymbols)
@@ -529,7 +529,7 @@ func TestLocateSuppliersOrdersLowerProportionalScoreFirst(t *testing.T) {
 			directory := new(adapter.MockDirectoryLookupAdapter)
 			lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, directory, "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, directory, lookupAdapterFactory)
-			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 			require.Equal(t, events.EventStatusSuccess, status)
 			_, err := json.Marshal(result.CustomData[ROTA_INFO_KEY])
@@ -568,7 +568,7 @@ func TestLocateSuppliersRetiresOldRotaBeforeNoHoldingsResult(t *testing.T) {
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(lookupAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
 
-	status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.True(t, mockIllRepo.oldRotaRetired)
@@ -597,7 +597,7 @@ func TestLocateSuppliersUsesFirstHoldingLocalIdentifierForDuplicateSymbol(t *tes
 
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockIllRepo.savedLocatedSuppliers, 1) {
@@ -633,7 +633,7 @@ func TestLocateSuppliersLastResortRequester(t *testing.T) {
 
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, [][]string{{"ISIL:SUP1", "ISIL:SUP2", "ISIL:SUP3"}}, mockIllRepo.refreshSymbols)
@@ -677,7 +677,7 @@ func TestLocateSuppliersLastResortLookupEmpty(t *testing.T) {
 
 	lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, [][]string{{"ISIL:SUP2", "ISIL:SUP3"}}, mockIllRepo.refreshSymbols)
@@ -723,7 +723,7 @@ func TestLocateSuppliersLastResortConsortium(t *testing.T) {
 			mockIllRepo.consortiumPeers[0].CustomData.IllConfig.LoadBalancingPolicy.Set(policy)
 			lookupAdapterFactory := NewLookupAdapterFactory(mockIllRepo, new(adapter.MockDirectoryLookupAdapter), "ISIL:SUPC", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), mockIllRepo, new(adapter.MockDirectoryLookupAdapter), lookupAdapterFactory)
-			status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+			status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.Equal(t, [][]string{{"ISIL:SUP1", "ISIL:SUP2"}}, mockIllRepo.refreshSymbols)
@@ -888,7 +888,7 @@ func TestLocateSuppliersMetadataModeNoneSkipsUpdate(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Empty(t, mockRepo.savedTransactions, "SaveIllTransaction should not be called when mode is None")
@@ -915,7 +915,7 @@ func TestLocateSuppliersMetadataSkippedForCrossLinkVendor(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Empty(t, mockRepo.savedTransactions, "SaveIllTransaction should not be called for CrossLink vendor")
@@ -941,7 +941,7 @@ func TestLocateSuppliersMetadataMergePopulatesEmptyFields(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockRepo.savedTransactions, 1) {
@@ -971,7 +971,7 @@ func TestLocateSuppliersMetadataMergePreservesExistingFields(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockRepo.savedTransactions, 1) {
@@ -1000,7 +1000,7 @@ func TestLocateSuppliersMetadataAutoWithIdentifierReplaces(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockRepo.savedTransactions, 1) {
@@ -1035,7 +1035,7 @@ func TestLocateSuppliersMetadataAutoWithoutIdentifierMerges(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockRepo.savedTransactions, 1) {
@@ -1062,7 +1062,7 @@ func TestLocateSuppliersMetadataLookupError(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.Empty(t, mockRepo.savedTransactions)
@@ -1087,7 +1087,7 @@ func TestLocateSuppliersMetadataSaveTransactionError(t *testing.T) {
 	factory := NewLookupAdapterFactory(mockRepo, new(adapter.MockDirectoryLookupAdapter), "", globalSources(holdingsAdapter), nil)
 	locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, new(adapter.MockDirectoryLookupAdapter), factory)
 
-	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+	status, _ := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 
 	assert.Equal(t, events.EventStatusError, status)
 }
@@ -1128,7 +1128,7 @@ func TestLocateSuppliersPreservesAdditionsDuringDiscovery(t *testing.T) {
 			directory := new(adapter.MockDirectoryLookupAdapter)
 			factory := NewLookupAdapterFactory(mockRepo, directory, "", globalSources(new(catalog.MockLookupShared)), new(catalog.LookupAdapterCreatorImpl))
 			locator := CreateSupplierLocator(new(events.PostgresEventBus), mockRepo, directory, factory)
-			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: "ill-1"})
+			status, result := locator.locateSuppliers(appCtx, events.Event{IllTransactionID: pgtype.Text{String: "ill-1", Valid: true}})
 			assert.Equal(t, events.EventStatusSuccess, status)
 			// Inspect the result too: this mock's savedLocatedSuppliers excludes skipped rows.
 			added, ok := result.CustomData["suppliers"].([]*ill_db.LocatedSupplier)

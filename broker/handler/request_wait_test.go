@@ -19,6 +19,7 @@ import (
 	"github.com/indexdata/crosslink/broker/test/mocks"
 	"github.com/indexdata/crosslink/iso18626"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -285,7 +286,7 @@ func TestSavedRequestPublishesNoticeAfterDisconnect(t *testing.T) {
 
 		require.ErrorIs(t, requestCtx.Err(), context.Canceled)
 		require.Equal(t, events.EventNameRequestReceived, eventRepo.saved.EventName)
-		require.Equal(t, illRepo.savedID, eventRepo.saved.IllTransactionID)
+		require.Equal(t, pgtype.Text{String: illRepo.savedID, Valid: true}, eventRepo.saved.IllTransactionID)
 		require.Equal(t, 5*time.Second, time.Until(eventRepo.deadline))
 	})
 }

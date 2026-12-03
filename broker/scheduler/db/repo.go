@@ -153,10 +153,9 @@ func (r *PgSchedRepo) DeleteBatchActionEvents(ctx common.ExtendedContext, taskID
 
 func (r *PgSchedRepo) DeleteOldBatchActionRunEvents(ctx common.ExtendedContext, currentEventId string, taskID string, retention int32) error {
 	return r.eventQueries.DeleteOldBatchActionRunEvents(ctx, r.GetConnOrTx(), events.DeleteOldBatchActionRunEventsParams{
-		CurrentEventID:  currentEventId,
-		TaskID:          taskID,
-		Retention:       retention,
-		PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+		CurrentEventID: currentEventId,
+		TaskID:         taskID,
+		Retention:      retention,
 	})
 }
 
@@ -212,7 +211,7 @@ func (r *PgSchedRepo) QueueBatchActionRun(ctx common.ExtendedContext, task Sched
 	id := uuid.NewString()
 	eventRepo := &events.PgEventRepo{PgBaseRepo: repo.PgBaseRepo[events.EventRepo]{Pool: r.Pool, Tx: r.Tx}}
 	_, err := eventRepo.SaveEvent(ctx, events.SaveEventParams{
-		ID: id, IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: events.DEFAULT_PATRON_REQUEST_ID,
+		ID:        id,
 		Timestamp: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true}, EventType: events.EventTypeTask,
 		EventName: events.EventNameInvokeBatchAction, EventStatus: events.EventStatusNew,
 		EventData: task.ActionData, LastSignal: string(events.SignalTaskCreated),

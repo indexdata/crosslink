@@ -8,6 +8,7 @@ import (
 	"github.com/indexdata/crosslink/broker/events"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/iso18626"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -42,7 +43,7 @@ func TestRerequest(t *testing.T) {
 			}
 			action := BorrowerActionRerequest
 			status, result := service.handleInvokeAction(appCtx, events.Event{
-				ID: "rerequest-event", PatronRequestID: original.ID,
+				ID: "rerequest-event", PatronRequestID: pgtype.Text{String: original.ID, Valid: true},
 				EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: params},
 			})
 			require.Equal(t, events.EventStatusSuccess, status, "%+v", result)
@@ -252,7 +253,7 @@ func TestRerequestNoop(t *testing.T) {
 			repo.On("GetPatronRequestByIdForUpdate", original.ID).Return(original, nil)
 			action := BorrowerActionRerequest
 			status, result := service.handleInvokeAction(appCtx, events.Event{
-				ID: "noop-event", PatronRequestID: original.ID,
+				ID: "noop-event", PatronRequestID: pgtype.Text{String: original.ID, Valid: true},
 				EventData: events.EventData{
 					CommonEventData: events.CommonEventData{Action: &action},
 					CustomData:      map[string]any{"noop": true},
