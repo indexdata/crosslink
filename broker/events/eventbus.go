@@ -303,7 +303,20 @@ func (p *PostgresEventBus) BeginTask(eventId string, target SignalTarget) (Event
 	return p.beginTask(p.ctx, eventId, target)
 }
 
+// Persist ordinary task state even if the caller disconnects. Batch tasks
+// keep the worker context so lease cancellation still stops their writes.
+func taskLifecycleContext(ctx common.ExtendedContext) (common.ExtendedContext, context.CancelFunc) {
+	if repo.BatchWorker(ctx) != "" {
+		return ctx, func() {}
+	}
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	args := ctx.LoggerArgs()
+	return common.CreateExtCtxWithArgs(bounded, &args), cancel
+}
+
 func (p *PostgresEventBus) beginTask(ctx common.ExtendedContext, eventId string, target SignalTarget) (Event, error) {
+	ctx, cancel := taskLifecycleContext(ctx)
+	defer cancel()
 	var event Event
 	err := p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
 		if _, err := lockOwnedBatchEvent(ctx, eventRepo, eventId); err != nil {
@@ -336,6 +349,8 @@ func (p *PostgresEventBus) CompleteTask(eventId string, result *EventResult, sta
 }
 
 func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId string, result *EventResult, status EventStatus, target SignalTarget) (Event, error) {
+	ctx, cancel := taskLifecycleContext(ctx)
+	defer cancel()
 	var event Event
 	err := p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
 		member, err := lockOwnedBatchEvent(ctx, eventRepo, eventId)
@@ -393,8 +408,9 @@ func (p *PostgresEventBus) HandleTaskCompleted(eventName EventName, role Handler
 
 func (p *PostgresEventBus) ProcessTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
 	inEvent := &event
+	workerID := repo.BatchWorker(ctx)
 	var err error
-	if event.ID == repo.BatchWorker(ctx) && event.EventStatus == EventStatusProcessing {
+	if event.ID == workerID && event.EventStatus == EventStatusProcessing {
 		if !consumeBatchClaim(ctx) {
 			return event, repo.ErrBatchLeaseLost
 		}
@@ -406,14 +422,24 @@ func (p *PostgresEventBus) ProcessTask(ctx common.ExtendedContext, event Event, 
 		return event, err
 	}
 
-	status, result := h(ctx, event)
+	var status EventStatus
+	var result *EventResult
+	var actionErr error
+	if workerID == "" {
+		actionErr = ctx.Err()
+	}
+	if actionErr != nil {
+		status, result = NewErrorResult("task canceled before action started", actionErr.Error())
+	} else {
+		status, result = h(ctx, event)
+	}
 
 	event, err = p.completeTask(ctx, event.ID, result, status, target)
 	if err != nil {
 		p.getEventContext(inEvent).Logger().Warn("failed to complete processing TASK event", "error", err, "eventName", inEvent.EventName)
 		return event, err
 	}
-	return event, nil
+	return event, actionErr
 }
 
 func (p *PostgresEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {

@@ -513,6 +513,53 @@ func TestProcessExclusiveTaskAllowsOlderAncestorTask(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestProcessExclusiveTaskPersistsResultAfterCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		cancelBeforeBegin bool
+	}{
+		{name: "after creation before begin", cancelBeforeBegin: true},
+		{name: "during action"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prID := uuid.NewString()
+			createPatronRequestForEventTest(t, prID)
+			eventID, err := eventBus.CreateTask(prID, events.EventNameInvokeAction, events.EventData{}, events.EventDomainPatronRequest, nil, events.SignalInline)
+			require.NoError(t, err)
+
+			requestCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelBeforeBegin {
+				cancel()
+			}
+			ctx := common.CreateExtCtxWithArgs(requestCtx, nil)
+			handlerCalled := false
+			_, processErr := eventBus.ProcessExclusiveTask(ctx, events.Event{ID: eventID}, events.SignalConsumers, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+				handlerCalled = true
+				assert.Equal(t, events.EventStatusProcessing, event.EventStatus)
+				cancel()
+				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+				return events.EventStatusSuccess, &events.EventResult{Note: "action completed"}
+			})
+
+			stored, err := eventRepo.GetEvent(common.CreateExtCtxWithArgs(t.Context(), nil), eventID)
+			require.NoError(t, err)
+			if tc.cancelBeforeBegin {
+				assert.ErrorIs(t, processErr, context.Canceled)
+				assert.False(t, handlerCalled)
+				assert.Equal(t, events.EventStatusError, stored.EventStatus)
+				require.NotNil(t, stored.ResultData.EventError)
+				assert.Equal(t, context.Canceled.Error(), stored.ResultData.EventError.Cause)
+			} else {
+				assert.NoError(t, processErr)
+				assert.True(t, handlerCalled)
+				assert.Equal(t, events.EventStatusSuccess, stored.EventStatus)
+				assert.Equal(t, "action completed", stored.ResultData.Note)
+			}
+		})
+	}
+}
+
 func createPatronRequestForEventTest(t *testing.T, prID string) {
 	t.Helper()
 	conn, err := pgx.Connect(context.Background(), app.ConnectionString)

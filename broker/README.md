@@ -529,18 +529,17 @@ and start time.
 
 A batch run tracks the batch task, the background actions it queues, and the
 inline actions they create. Queued tasks take their own leases, and inline
-actions share their worker's lease. ISO 18626 workflows and notices run
-independently.
+actions share their worker's lease. ISO 18626 workflows, including local
+message and confirmation tasks, run independently of batch runs.
 
-After a worker stops renewing its lease, a broker records unfinished tasks as
+After a worker stops renewing its lease, a broker records its unfinished tasks as
 `ERROR` without publishing completion signals. Batch-action history shows the
 batch and background tasks. Local message tasks and their inline actions appear
 in the affected request’s event history. Live sibling tasks keep running. Startup and a
 15-second poll recover expired workers and pick up queued work even if a
 notification was missed. The initial worker lease is five minutes by default,
 renewed every third of the configured interval, with retries until the current
-deadline and a 30-minute cap. Delegated ISO tasks follow the owner's renewed
-lease through PostgreSQL. Each broker runs up to eight batch workers.
+deadline and a 30-minute cap. Each broker runs up to eight batch workers.
 Shutdown gives active workers up to `SHUTDOWN_DELAY` to complete.
 
 To rerun a saved action, find its ID in `GET /batch_actions` and inspect its
