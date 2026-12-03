@@ -503,7 +503,10 @@ WITH hold_responses AS MATERIALIZED (
       AND EXISTS (
           SELECT 1 FROM app_setting
           WHERE st_key = 'host_lms_integration'
-            AND lower(btrim(coalesce(st_value, st_default_value))) = 'symphony'
+            AND lower(coalesce(
+                nullif(btrim(st_value), ''),
+                nullif(btrim(st_default_value), '')
+            )) = 'symphony'
       )
 )
 SELECT DISTINCT ON (hold_responses.pr_id)

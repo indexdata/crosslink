@@ -11,6 +11,21 @@ import (
 )
 
 func TestExportItemsAndPickingState(t *testing.T) {
+	for _, setting := range []struct {
+		name, value, defaultValue string
+	}{
+		{"explicit Symphony", "symphony", "manual"},
+		{"empty override", "", "symphony"},
+		{"whitespace override", "   ", " Symphony "},
+	} {
+		t.Run(setting.name, func(t *testing.T) {
+			testExportItemsAndPickingState(t, setting.value, setting.defaultValue)
+		})
+	}
+}
+
+func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault string) {
+	t.Helper()
 	source, err := os.ReadFile("../../../migration/export-crosslink-open-patron-requests.sql")
 	require.NoError(t, err)
 
@@ -80,8 +95,9 @@ func TestExportItemsAndPickingState(t *testing.T) {
 		INSERT INTO refdata_value VALUES
 			('loan', 'Loan'), ('copy-or-loan', 'Copy or Loan'), ('copy', 'Copy'),
 			('requested', 'requested_from_the_ils'), ('cancelled', 'ils_request_cancelled');
-		INSERT INTO app_setting VALUES ('host_lms_integration', 'symphony', 'manual');
 	`)
+	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "INSERT INTO app_setting VALUES ('host_lms_integration', $1, $2)", settingValue, settingDefault)
 	require.NoError(t, err)
 
 	type exportedItem struct {
