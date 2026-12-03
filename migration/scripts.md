@@ -321,6 +321,11 @@ Lending requests export each volume with a usable item barcode. The selected
 item barcode supplies a fallback when no volume can be exported, provided that
 barcode does not belong to a cancelled volume.
 
+For Symphony loans in `RES_AWAIT_PICKING` with neither barcode, the exporter
+uses the item identifier from the latest retained successful NCIP
+`RequestItemResponse` for the request's saved hold ID. It carries the call
+number and hold ID onto the item and skips identifiers from cancelled volumes.
+
 `RES_AWAIT_PICKING` loans with an exported item enter `SEARCHING`. Loans
 without an exported item enter `ITEM_PENDING` so staff can look up or attach
 an item. Requests in `RES_NEW_AWAIT_PULL_SLIP` remain `WILL_SUPPLY` so printing
