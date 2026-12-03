@@ -822,6 +822,19 @@ func TestHandleInvokeActionUpdateMetadataFromNeedsReview(t *testing.T) {
 }
 
 func TestHandleInvokeActionUpdateMetadataMissingLookupParamsNeedsReview(t *testing.T) {
+	queryBuilder := catalog.NewQueryBuilderIsxn(false)
+	adapters := map[string]catalog.LookupAdapter{
+		"sru":  catalog.CreateSruLookupAdapter(http.DefaultClient, []string{"http://unused"}, "", queryBuilder, nil, nil, "marcxml"),
+		"mock": &catalog.MockLookupShared{},
+	}
+	for name, lookupAdapter := range adapters {
+		t.Run(name, func(t *testing.T) {
+			assertUpdateMetadataMissingLookupParamsNeedsReview(t, lookupAdapter)
+		})
+	}
+}
+
+func assertUpdateMetadataMissingLookupParamsNeedsReview(t *testing.T, lookupAdapter catalog.LookupAdapter) {
 	mockPrRepo := new(MockPrRepo)
 	lmsCreator := new(MockLmsCreator)
 	mockEventBus := new(MockEventBus)
@@ -838,8 +851,6 @@ func TestHandleInvokeActionUpdateMetadataMissingLookupParamsNeedsReview(t *testi
 			},
 		},
 	}, "", nil)
-	queryBuilder := catalog.NewQueryBuilderIsxn(false)
-	lookupAdapter := catalog.CreateSruLookupAdapter(http.DefaultClient, []string{"http://unused"}, "", queryBuilder, nil, nil, "marcxml")
 	lookupAdapterFactory := lookupFactoryWithAdapter(lookupAdapter)
 	prAction := CreatePatronRequestActionService(mockPrRepo, illRepo, mockEventBus, new(handler.Iso18626Handler), lmsCreator, new(EmailSenderMock), lookupAdapterFactory, nil)
 	illRequest := iso18626.Request{}
