@@ -711,7 +711,7 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 			CommonEventData: events.CommonEventData{Action: &actionName, User: user},
 			CustomData:      withStaticActionParams(nil, action.Params),
 		}
-		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalConsumers)
+		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
 		if err != nil {
 			return &autoActionFailure{action: actionName, msg: err.Error()}
 		}
@@ -2468,7 +2468,7 @@ func (a *PatronRequestActionService) createAndSendEmail(ctx common.ExtendedConte
 	if messageErr != nil {
 		return fmt.Errorf("build email message: %w", messageErr)
 	}
-	sendErr := a.emailService.SendEmail(from, recipients, raw)
+	sendErr := email.SendWithContext(ctx, a.emailService, from, recipients, raw)
 	if sendErr != nil {
 		return fmt.Errorf("send email: %w", sendErr)
 	}
