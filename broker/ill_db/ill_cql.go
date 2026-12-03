@@ -109,7 +109,7 @@ func (q *Queries) ListIllTransactionsCql(ctx context.Context, db DBTX, arg ListI
 	}
 	whereClause := ""
 	if res.GetWhereClause() != "" {
-		whereClause = "WHERE " + res.GetWhereClause() + " "
+		whereClause = "AND (" + res.GetWhereClause() + ") "
 	}
 	orgSql := listIllTransactions
 	pos := strings.Index(orgSql, "ORDER BY")

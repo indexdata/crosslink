@@ -75,7 +75,10 @@ func TestSelectionConcurrentProtocolUpdate(t *testing.T) {
 				bus := &rotaSelectionBus{}
 				locator := service.CreateSupplierLocator(bus, barrier, f.directory, nil)
 				selectionDone := make(chan struct{})
-				go func() { locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: f.id}); close(selectionDone) }()
+				go func() {
+					locator.SelectSupplier(f.ctx, events.Event{IllTransactionID: pgtype.Text{String: f.id, Valid: true}})
+					close(selectionDone)
+				}()
 				selectionPID := awaitRotaPID(t, ctx, barrier.paused)
 				expected := f.suppliers[0]
 				expected.LastStatus = pgtype.Text{String: "Loaned", Valid: true}

@@ -2,18 +2,21 @@
 SELECT sqlc.embed(patron_request)
 FROM patron_request
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
 LIMIT 1;
 
 -- name: GetPatronRequestSearchView :one
 SELECT sqlc.embed(patron_request_search_view)
 FROM patron_request_search_view
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
 LIMIT 1;
 
 -- name: GetPatronRequestByIdForUpdate :one
 SELECT sqlc.embed(patron_request)
 FROM patron_request
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
     FOR UPDATE
     LIMIT 1;
 
@@ -34,6 +37,13 @@ WHERE ill_request IS NOT NULL
   AND (sqlc.arg(cursor)::text[] IS NULL OR (created_at, id) >
        ((sqlc.arg(cursor)::text[])[1]::timestamp, (sqlc.arg(cursor)::text[])[2]))
 ORDER BY created_at, id
+LIMIT $1;
+
+-- name: ListOverdueBatchCandidates :many
+SELECT id, side, state, ill_request
+FROM patron_request_search_view
+WHERE ill_request IS NOT NULL AND id > sqlc.arg(after_id)
+ORDER BY id
 LIMIT $1;
 
 -- name: GetPatronRequestsFacets :many

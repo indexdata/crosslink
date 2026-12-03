@@ -322,7 +322,7 @@ func buildEntrySQL(whereClause string) string {
 		)
 		FROM closures c
 		WHERE c.entry = e.id
-		ORDER BY c.id
+		ORDER BY c.start_date, c.end_date, c.id
 		) as closures,
 		COUNT(*) OVER() as total_count
 		FROM entries e

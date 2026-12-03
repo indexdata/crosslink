@@ -14,6 +14,7 @@ import (
 	"github.com/indexdata/crosslink/broker/ill_db"
 	"github.com/indexdata/crosslink/broker/test/mocks"
 	"github.com/indexdata/crosslink/iso18626"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/encoding"
@@ -37,7 +38,7 @@ type charsetEventBus struct {
 
 func (b *charsetEventBus) CreateNotice(id string, name events.EventName, data events.EventData, status events.EventStatus, _ events.EventDomain, _ events.SignalTarget) (string, error) {
 	b.saved = append(b.saved, events.Event{
-		IllTransactionID: id,
+		IllTransactionID: pgtype.Text{String: id, Valid: true},
 		EventName:        name,
 		EventData:        data,
 		EventStatus:      status,

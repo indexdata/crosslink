@@ -197,7 +197,7 @@ Borrowing archival also waits for nonterminal lending requests with the same
 requester symbol and request ID, and for a nonterminal Retry successor while the
 transaction still belongs to its predecessor. Activity checks and event locks
 include related lending requests' patron-request-domain tasks, including tasks
-on terminal requests that use the synthetic transaction ID. New rerequests use
+on terminal requests whose events have no transaction ID. New rerequests use
 independent transactions and do not defer predecessor archival. Contention on related request
 rows skips the candidate for a later run. Borrowing archives additionally include
 the associated ILL transaction, transaction events,
@@ -262,11 +262,6 @@ Owner scoping still applies. Reading actions and their history uses existing
 read permissions. Import is available only through trusted master access and
 accepts this action with the same configuration validation.
 
-`POST /batch_actions/{id}/run` (or `/broker/batch_actions/{id}/run`) queues one
-manual run and returns `202`. It preserves the saved schedule and enabled state,
-so a disabled action can be run once without enabling it. Okapi callers need
-`broker.batch_actions.item.run.post`. Scheduled and manual batch runs can overlap,
-including while earlier batch events or background actions remain unfinished.
 Archive operations use database locking and atomic checks for each resource.
 
 The legacy `archive` binary, `POST /archive_ill_transactions`, `call_archive.sh`,
@@ -359,7 +354,7 @@ Configuration is provided via environment variables:
 |                                  | `illConfig.noteFieldSeparator` .                   |                                           |
 | `CLIENT_DELAY`                   | Delay duration for outgoing ISO18626 messages      | `0ms`                                     |
 | `SHUTDOWN_DELAY`                 | Delay duration for graceful shutdown (in-flight    | `15s`                                     |
-|                                  | connections)                                       |                                           |
+|                                  | HTTP connections and batch workers)                |                                           |
 | `MAX_MESSAGE_SIZE`               | Max accepted ISO18626 message size                 | `100KB`                                   |
 | `HOLDINGS_ADAPTER`               | Comma-separated, ordered list of holdings lookup   | `mock`                                    |
 |                                  | methods: `mock` , `sru` and/or `consortium` (e.g.  |                                           |
@@ -403,13 +398,14 @@ Configuration is provided via environment variables:
 |                                  | Request on supplier side Deprecated: use supplier  |                                           |
 |                                  | `illConfig.supplierPatronPattern` .                |                                           |
 | `LANGUAGE`                       | Language parameter used for ts_vector search in DB | `english`                                 |
-| `SCHEDULER_RETRY_DELAY`          | Delay for failed tasks, pull-slip email runs       | `5m`                                      |
-|                                  | waiting for prior work, and fallback polling       |                                           |
+| `SCHEDULER_RETRY_DELAY`          | Scheduler polling and one-off task recovery delay  | `5m`                                      |
+| `BATCH_WORKER_LEASE`             | Worker ownership duration, from 1s to 30m           | `5m`                                      |
 | `SMTP_HOST`                      | SMTP server host for sending emails, if not        | (empty value)                             |
 |                                  | configured all email tasks will fail               |                                           |
 | `SMTP_PORT`                      | SMTP server port                                   | `2525`                                    |
 | `SMTP_USERNAME`                  | Username for SMTP authentication                   | (empty value)                             |
 | `SMTP_PASSWORD`                  | Password for SMTP authentication                   | (empty value)                             |
+| `SMTP_TIMEOUT`                   | SMTP delivery timeout as a Go duration              | `30s`                                     |
 | `BATCH_PULLSLIP_MAX_COUNT`       | Max count of Patron request to include in pullslip | `100`                                     |
 |                                  | batch                                              |                                           |
 | `BATCH_ACTION_RUN_RETENTION`     | Number of batch action events to retain. Set to 0  | `5`                                       |
@@ -488,6 +484,40 @@ with full privileges on the dedicated schema granted to the user.
 See the example [DB provisioning script](../misc/db-provision.sql).
 Optionally, with `DB_MIGRATE` off, migrations can be performed separately and the runtime user won't require any `CREATE` privileges.
 
+### Upgrading across migration 084
+
+Migration 084 makes both event parent columns nullable. New events use SQL
+`NULL` for missing parents. Existing events keep their stored IDs, and the
+synthetic parent rows remain protected from deletion. The broker treats both
+representations as a missing parent. Broker versions on either side of the
+migration require their matching schema. Schedule a maintenance window for
+every broker that shares the affected database schema.
+
+1. Pause incoming requests and scheduled work, let in-flight work finish, and
+   stop every broker replica. For Kubernetes, suspend any autoscaler or
+   reconciliation that would restart old replicas while the rollout is paused.
+2. Run the new image's `/broker db-up` with `DB_MIGRATE=true` and the migration
+   credentials for the existing schema. If Helm runs migrations, keep the old
+   replicas stopped and upgrade with `migrations.job.enabled=true` and
+   `migrations.runOnStartup=false`. The pre-upgrade hook must complete before
+   the new replicas start.
+3. After migration succeeds, start the new replicas and verify broker
+   readiness before resuming traffic and scheduled work.
+
+The upgrade takes an `ACCESS EXCLUSIVE` lock on `event` for the metadata change
+and holds it until commit. Long-running transactions can delay lock acquisition.
+Existing archived snapshots retain their original parent IDs across upgrades and
+downgrades.
+
+To roll back from schema version 084, stop all broker replicas again. From the
+`broker` directory of the migration 084 release, run
+`migrate -path ./migrations -database "$BROKER_MIGRATION_DATABASE_URL" down 1`
+with the same migration credentials and schema in the connection URL. This
+fills in synthetic parent IDs where events contain `NULL`, scans `event` to
+restore `NOT NULL`, and restores the previous archive functions. Rehearse the
+downgrade on a production-sized copy to measure its runtime. Redeploy the
+previous broker release after the database is back at version 083.
+
 To run locally in a container, there is a `docker-compose.yml` file prepared with both the app and the DB.
 
 To start just the DB container with default connection params:
@@ -521,6 +551,61 @@ While requester conditions are pending, `accept-condition` agrees to the supplie
 For Loan and CopyOrLoan requests, generating a pull-slip PDF queues the `pullslip-printed` action for the included eligible supplier requests. Accepted conditions return the supplier to `WILL_SUPPLY`. Printing moves `WILL_SUPPLY` to `SEARCHING` (picking and awaiting shipment). Reprinting in `SEARCHING` leaves the state unchanged. The `ship` action is available only in `SEARCHING`. Copy delivery remains available without this loan workflow.
 
 The `email-pullslips` batch queues the same action after SMTP successfully accepts an email containing a PDF. Emails without PDFs and failed generation or sending do not advance requests. Actions run asynchronously and recheck the current state. If queuing fails after output, the operation reports an error; retrying may reproduce the PDF or email, while repeated `pullslip-printed` actions in `SEARCHING` are harmless. Existing saved batch queries are not rewritten; use `WILL_SUPPLY` for pull-slip queries and include `SEARCHING` in aging queries as needed.
+
+### Batch runs and recovery
+
+Batch actions reserve the action for their owner across all saved schedules
+and broker replicas. An unrestricted run reserves the action for all owners.
+Archive actions are exempt because each resource is archived atomically in
+PostgreSQL and the operation has no external side effects. Scheduled
+occurrences that conflict are skipped and logged with the blocking run ID
+and start time.
+
+A batch run tracks the batch task, the background actions it queues, and the
+inline actions they create. Queued tasks take their own leases, and inline
+actions share their worker's lease. ISO 18626 workflows, including local
+message and confirmation tasks, run independently of batch runs.
+
+After a worker stops renewing its lease, a broker records its unfinished tasks as
+`ERROR` without publishing completion signals. Batch-action history shows the
+batch and background tasks. Local message tasks and their inline actions appear
+in the affected request’s event history. Live sibling tasks keep running. Startup and a
+15-second poll recover expired workers and pick up queued work even if a
+notification was missed. The initial worker lease is five minutes by default,
+renewed every third of the configured interval, with retries until the current
+deadline and a 30-minute cap. Each broker runs up to eight batch workers.
+Shutdown gives active workers up to `SHUTDOWN_DELAY` to complete.
+
+To rerun a saved action, find its ID in `GET /batch_actions` and inspect its
+history at `GET /batch_actions/{id}/events`. When unfinished tasks have completed or expired, send a POST to the action's
+`runLink` (`/batch_actions/{id}/run`).
+A `202` queues a fresh run with the saved configuration and preserves the
+schedule and enabled state. A `409` identifies the active run and when it was queued.
+Okapi callers can use the `/broker` prefix and need
+`broker.batch_actions.item.run.post` plus the action's usual authorization.
+Scheduled actions also continue at their next occurrence.
+
+ISO 18626 requesting and supplying agency messages have 55 seconds from HTTP
+handler entry to produce a confirmation. Once a new or retried ILL request has
+been saved, the broker gives its workflow notice up to five seconds to publish
+even if the requester disconnects. Confirmation tasks have a two-minute expiry.
+Recovery and rollback clear pending signals on interrupted tasks and record
+them as `ERROR` so they do not block transaction archiving.
+
+SMTP delivery stops after `SMTP_TIMEOUT` (30 seconds by default) or at the
+worker's lease deadline, whichever comes first. A successful final DATA
+response counts as delivery.
+A dropped connection during the DATA response, or an interruption after SMTP
+accepted the email and before the request actions completed, can produce
+duplicate slips on a later run. Review the run history and check whether staff
+received the email before rerunning. Pull-slip actions recheck request state.
+
+Before applying migration 083, drain and stop all older broker replicas.
+The migration marks unfinished batch and local message tasks, including
+their inline actions, as interrupted. It gives unfinished ISO 18626
+confirmations their cleanup grace period.
+Start the upgraded replicas before using the run endpoint.
+
 
 ## Action results and automatic execution
 

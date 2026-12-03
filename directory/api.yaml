@@ -1253,8 +1253,10 @@ components:
       description: >-
         When true (the default), configuration fields an entry does not store
         are filled in from its parent institution and consortium, following each
-        field's x-inheritance-root. When false, only the entry's own stored
-        values are returned; use this to edit an entry or to write values back.
+        field's x-inheritance-root, and lists marked x-inherit-lists merge, such
+        as closures, also include the ancestors' items. When false, only the
+        entry's own stored values are returned; use this to edit an entry or to
+        write values back.
       schema:
         type: boolean
         default: true
@@ -2174,8 +2176,18 @@ components:
                 $ref: '#/components/schemas/Address'
             closures:
               type: array
+              description: >-
+                Periods when the entry is closed. Merged reads also list the
+                closures of its parent institution and consortium, sorted by
+                startDate; each closure's entry names the entry that stores it.
+                With resolve-inherit=false only the entry's own closures are
+                returned. Closures are calendar dates; an inherited closure does
+                not carry its owner's time zone and applies in the reading
+                entry's timeZone. Closures are managed through /closures.
               items:
                 $ref: '#/components/schemas/Closure'
+              x-inheritance-root: Consortium
+              x-inherit-lists: merge
             endpoints:
               type: array
               items:

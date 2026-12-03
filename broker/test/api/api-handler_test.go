@@ -318,14 +318,6 @@ func TestGetIllTransactionsId(t *testing.T) {
 	httpRequest(t, "DELETE", "/ill_transactions/"+illId, nil, "", http.StatusNotFound)
 }
 
-func TestSyntheticIllTransactionCannotBeDeleted(t *testing.T) {
-	err := illRepo.DeleteIllTransaction(
-		common.CreateExtCtxWithArgs(context.Background(), nil),
-		events.DEFAULT_ILL_TRANSACTION_ID,
-	)
-	assert.Error(t, err)
-}
-
 func TestGetLocatedSuppliers(t *testing.T) {
 	illId := apptest.GetIllTransId(t, illRepo)
 	peer := apptest.CreatePeer(t, illRepo, "ISIL:LOC_SUP", "")
@@ -423,7 +415,10 @@ func TestBrokerCRUD(t *testing.T) {
 
 	assert.Equal(t, 0, len(httpGetTrans(t, "/broker/ill_transactions", "", http.StatusBadRequest)))
 
-	assert.True(t, len(httpGetTrans(t, "/ill_transactions", "", http.StatusOK)) >= 2)
+	transactions := httpGetTrans(t, "/ill_transactions?cql="+url.QueryEscape("id="+illId), "", http.StatusOK)
+	if assert.Len(t, transactions, 1) {
+		assert.Equal(t, illId, transactions[0].Id)
+	}
 
 	body = httpGet(t, "/broker/ill_transactions?requester_req_id="+url.QueryEscape(reqReqId), "diku", http.StatusOK)
 	var resp oapi.IllTransactions
@@ -486,7 +481,7 @@ func TestBrokerCRUD(t *testing.T) {
 	assert.Equal(t, eventId, events.Items[0].Id)
 
 	httpGet(t, "/broker/ill_transactions/"+url.PathEscape(uuid.NewString())+"/events", "diku", http.StatusNotFound)
-	httpGet(t, "/broker/ill_transactions/00000000-0000-0000-0000-000000000001/events", "diku", http.StatusBadRequest)
+	httpGet(t, "/broker/ill_transactions/00000000-0000-0000-0000-000000000001/events", "diku", http.StatusNotFound)
 
 	body = httpGet(t, "/broker/events?requester_req_id="+url.QueryEscape(reqReqId), "ruc", http.StatusOK)
 	err = json.Unmarshal(body, &events)

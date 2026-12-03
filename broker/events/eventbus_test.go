@@ -13,13 +13,12 @@ import (
 func TestProcessExclusiveTaskCompletesTaskWhenExclusivityCheckFails(t *testing.T) {
 	repo := &exclusiveCheckErrorRepo{
 		event: Event{
-			ID:               "event-1",
-			IllTransactionID: DEFAULT_ILL_TRANSACTION_ID,
-			PatronRequestID:  "pr-1",
-			Timestamp:        pgtype.Timestamp{Valid: true},
-			EventType:        EventTypeTask,
-			EventName:        EventNameInvokeAction,
-			EventStatus:      EventStatusNew,
+			ID:              "event-1",
+			PatronRequestID: pgtype.Text{String: "pr-1", Valid: true},
+			Timestamp:       pgtype.Timestamp{Valid: true},
+			EventType:       EventTypeTask,
+			EventName:       EventNameInvokeAction,
+			EventStatus:     EventStatusNew,
 		},
 		checkErr: errors.New("DB error"),
 	}
@@ -106,7 +105,7 @@ func TestCreateNoticeWithID(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, "allocated-event", id)
 	assert.Equal(t, id, repo.saved.ID)
-	assert.Equal(t, "transaction", repo.saved.IllTransactionID)
+	assert.Equal(t, "transaction", repo.saved.IllTransactionID.String)
 	assert.Equal(t, EventTypeNotice, repo.saved.EventType)
 	assert.Equal(t, EventNameRequesterMsgReceived, repo.saved.EventName)
 	assert.Equal(t, EventStatusSuccess, repo.saved.EventStatus)

@@ -178,7 +178,7 @@ func (s *EmailSenderService) generateAndEmailPullslip(ctx common.ExtendedContext
 		return events.NewErrorResult("failed to build email message", err.Error())
 	}
 
-	err = s.emailService.SendEmail(*owner.CustomData.FromEmail, messageData.To, raw)
+	err = email.SendWithContext(ctx, s.emailService, *owner.CustomData.FromEmail, messageData.To, raw)
 	if err != nil {
 		return events.NewErrorResult("failed to send email via SMTP", err.Error())
 	}

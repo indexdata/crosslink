@@ -78,7 +78,7 @@ func (s *SupplierLocator) CheckAvailability(ctx common.ExtendedContext, event ev
 }
 
 func (s *SupplierLocator) locateSuppliers(ctx common.ExtendedContext, event events.Event) (status events.EventStatus, outcome *events.EventResult) {
-	illTrans, err := s.illRepo.GetIllTransactionById(ctx, event.IllTransactionID)
+	illTrans, err := s.illRepo.GetIllTransactionById(ctx, event.IllTransactionID.String)
 	if err != nil {
 		return events.LogErrorAndReturnResult(ctx, "failed to read ILL transaction", err)
 	}
@@ -443,7 +443,7 @@ func (s *SupplierLocator) addLocatedSupplier(ctx common.ExtendedContext, transId
 
 func (s *SupplierLocator) checkAvailability(ctx common.ExtendedContext, event events.Event) (status events.EventStatus, outcome *events.EventResult) {
 	suppliers, err := s.illRepo.GetLocatedSuppliersByIllTransactionAndStatus(ctx, ill_db.GetLocatedSuppliersByIllTransactionAndStatusParams{
-		IllTransactionID: event.IllTransactionID,
+		IllTransactionID: event.IllTransactionID.String,
 		SupplierStatus:   ill_db.SupplierStateSelectedPg,
 	})
 	if err != nil {
@@ -611,7 +611,7 @@ func (s *SupplierLocator) checkAvailability(ctx common.ExtendedContext, event ev
 		return events.EventStatusSuccess, result
 	}
 
-	illTrans, err := s.illRepo.GetIllTransactionById(ctx, event.IllTransactionID)
+	illTrans, err := s.illRepo.GetIllTransactionById(ctx, event.IllTransactionID.String)
 	if err != nil {
 		lookupDetails.Outcome = "transaction-read-failed"
 		return events.LogErrorAndReturnResult(ctx, "failed to read ILL transaction", err)
@@ -708,7 +708,7 @@ func supplierAvailabilityConfigured(entry dirapi.Entry) (bool, error) {
 
 func (s *SupplierLocator) selectSupplier(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
 	// Refresh outside the lock, then re-read the current rota inside the transaction.
-	suppliers, err := s.illRepo.GetLocatedSuppliersByIllTransactionAndStatus(ctx, ill_db.GetLocatedSuppliersByIllTransactionAndStatusParams{IllTransactionID: event.IllTransactionID, SupplierStatus: ill_db.SupplierStateNewPg})
+	suppliers, err := s.illRepo.GetLocatedSuppliersByIllTransactionAndStatus(ctx, ill_db.GetLocatedSuppliersByIllTransactionAndStatusParams{IllTransactionID: event.IllTransactionID.String, SupplierStatus: ill_db.SupplierStateNewPg})
 	if err != nil {
 		return events.LogErrorAndReturnResult(ctx, "could not read supplier rota", err)
 	}
@@ -721,10 +721,10 @@ func (s *SupplierLocator) selectSupplier(ctx common.ExtendedContext, event event
 	var status events.EventStatus
 	var result *events.EventResult
 	err = s.illRepo.WithTxFunc(ctx, func(repo ill_db.IllRepo) error {
-		if _, err := repo.GetIllTransactionByIdForUpdate(ctx, event.IllTransactionID); err != nil {
+		if _, err := repo.GetIllTransactionByIdForUpdate(ctx, event.IllTransactionID.String); err != nil {
 			return err
 		}
-		current, err := ill_db.AvailabilityCurrent(ctx, repo, event.IllTransactionID, event.EventData.CustomData)
+		current, err := ill_db.AvailabilityCurrent(ctx, repo, event.IllTransactionID.String, event.EventData.CustomData)
 		if err != nil {
 			return err
 		}
@@ -739,7 +739,7 @@ func (s *SupplierLocator) selectSupplier(ctx common.ExtendedContext, event event
 			return errors.New("supplier selection failed")
 		}
 		if status == events.EventStatusSuccess {
-			return repo.DeleteAvailabilityAttempt(ctx, event.IllTransactionID)
+			return repo.DeleteAvailabilityAttempt(ctx, event.IllTransactionID.String)
 		}
 		// Exhaustion still needs a requester notification. Retain the attempt
 		// until a new check or successful selection supersedes that notification.
@@ -759,12 +759,12 @@ func (s *SupplierLocator) selectSupplier(ctx common.ExtendedContext, event event
 }
 
 func (s *SupplierLocator) selectSupplierLocked(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
-	err := s.illRepo.SkipLocatedSuppliersByIllTransactionAndStatus(ctx, event.IllTransactionID, ill_db.SupplierStateSelectedPg)
+	err := s.illRepo.SkipLocatedSuppliersByIllTransactionAndStatus(ctx, event.IllTransactionID.String, ill_db.SupplierStateSelectedPg)
 	if err != nil {
 		return events.LogErrorAndReturnResult(ctx, "could not update previous selected supplier", err)
 	}
 	suppliers, err := s.illRepo.GetLocatedSuppliersByIllTransactionAndStatus(ctx, ill_db.GetLocatedSuppliersByIllTransactionAndStatusParams{
-		IllTransactionID: event.IllTransactionID,
+		IllTransactionID: event.IllTransactionID.String,
 		SupplierStatus:   ill_db.SupplierStateNewPg,
 	})
 	if err != nil {

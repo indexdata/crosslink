@@ -14,6 +14,7 @@ import (
 
 	"github.com/indexdata/crosslink/broker/adapter"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/indexdata/go-utils/utils"
 
@@ -341,7 +342,7 @@ func TestMessageRequesterCompleteWithError(t *testing.T) {
 
 	illId := createIllTrans(t, illRepo, "", "ISIL:REQ4", string(iso18626.TypeActionReceived), "ISIL:RESP4")
 	eventBus.HandleTaskCompleted(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		if event.IllTransactionID == illId {
+		if event.IllTransactionID.String == illId {
 			completedTask = append(completedTask, event)
 		}
 	})
@@ -363,32 +364,25 @@ func TestMessageRequesterCompleteWithError(t *testing.T) {
 }
 
 func TestMessageRequesterInvalidStatus(t *testing.T) {
-	var completedTask []events.Event
-	eventBus.HandleTaskCompleted(events.EventNameMessageRequester, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		completedTask = append(completedTask, event)
-	})
-
+	const invalidStatus = "invalid"
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 
 	req := apptest.CreatePeer(t, illRepo, "ISIL:REQ5", "whatever")
 	resp := apptest.CreatePeer(t, illRepo, "ISIL:RESP5", "whatever")
 	illId := createIllTrans(t, illRepo, req.ID, "ISIL:REQ5", string(iso18626.TypeActionReceived), "ISIL:RESP5")
-	apptest.CreateLocatedSupplier(t, illRepo, illId, resp.ID, "ISIL:RESP5", "invalid")
+	apptest.CreateLocatedSupplier(t, illRepo, illId, resp.ID, "ISIL:RESP5", invalidStatus)
 	eventId := apptest.GetEventId(t, eventRepo, illId, events.EventTypeTask, events.EventStatusNew, events.EventNameMessageRequester)
-	err := eventRepo.Notify(appCtx, eventId, events.SignalTaskCreated, events.SignalConsumers)
-	if err != nil {
-		t.Error("Failed to notify with error " + err.Error())
-	}
+	require.NoError(t, eventRepo.Notify(appCtx, eventId, events.SignalTaskCreated, events.SignalConsumers))
 
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		if len(completedTask) == 1 {
-			event, _ := eventRepo.GetEvent(appCtx, completedTask[0].ID)
-			return event.EventStatus == events.EventStatusError
-		}
-		return false
-	}) {
-		t.Error("Expected to have request event received and successfully processed")
-	}
+	var completedTask events.Event
+	require.True(t, test.WaitForPredicateToBeTrue(func() bool {
+		event, err := eventRepo.GetEvent(appCtx, eventId)
+		require.NoError(t, err)
+		completedTask = event
+		return event.EventStatus == events.EventStatusError
+	}), "expected requester message task to finish with an error")
+	require.NotNil(t, completedTask.ResultData.EventError)
+	assert.Equal(t, fmt.Sprintf(client.FailedToResolveStatus, invalidStatus), completedTask.ResultData.EventError.Cause)
 }
 
 func TestMessageSupplierInvalidAction(t *testing.T) {

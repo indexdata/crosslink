@@ -235,7 +235,7 @@ func (a *PatronRequestActionService) handleInvokeAction(ctx common.ExtendedConte
 		return logActionErrorAndReturnResult(ctx, "action not specified", errors.New("action not specified"))
 	}
 	action := *event.EventData.Action
-	pr, err := a.prRepo.GetPatronRequestById(ctx, event.PatronRequestID)
+	pr, err := a.prRepo.GetPatronRequestById(ctx, event.PatronRequestID.String)
 	if err != nil {
 		return logActionErrorAndReturnResult(ctx, "failed to read patron request", err)
 	}
@@ -711,14 +711,14 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 			CommonEventData: events.CommonEventData{Action: &actionName, User: user},
 			CustomData:      withStaticActionParams(nil, action.Params),
 		}
-		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalConsumers)
+		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
 		if err != nil {
 			return &autoActionFailure{action: actionName, msg: err.Error()}
 		}
 
 		autoEvent := events.Event{
 			ID:              eventID,
-			PatronRequestID: pr.ID,
+			PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
 			EventData:       data,
 		}
 		// Auto actions execute inline here to preserve synchronous state-transition semantics.
@@ -2468,7 +2468,7 @@ func (a *PatronRequestActionService) createAndSendEmail(ctx common.ExtendedConte
 	if messageErr != nil {
 		return fmt.Errorf("build email message: %w", messageErr)
 	}
-	sendErr := a.emailService.SendEmail(from, recipients, raw)
+	sendErr := email.SendWithContext(ctx, a.emailService, from, recipients, raw)
 	if sendErr != nil {
 		return fmt.Errorf("send email: %w", sendErr)
 	}

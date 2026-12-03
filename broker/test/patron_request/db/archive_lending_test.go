@@ -269,8 +269,8 @@ func TestLendingArchiveBatchContinuesPastBlockedCandidates(t *testing.T) {
 	require.NoError(t, err)
 	_, err = repo.Pool.Exec(ctx, `INSERT INTO event
 		(id,timestamp,ill_transaction_id,patron_request_id,event_type,event_name,event_status,last_signal)
-		SELECT $1||'-event-'||i,$2::timestamp,$3,$1||'-candidate-'||lpad(i::text,3,'0'),
-		'TASK','invoke-action','NEW','' FROM generate_series(1,100) i`, f.lending, f.updatedAt, events.DEFAULT_ILL_TRANSACTION_ID)
+		SELECT $1||'-event-'||i,$2::timestamp,NULL,$1||'-candidate-'||lpad(i::text,3,'0'),
+		'TASK','invoke-action','NEW','' FROM generate_series(1,100) i`, f.lending, f.updatedAt)
 	require.NoError(t, err)
 	event := events.Event{EventData: events.EventData{
 		CommonEventData: events.CommonEventData{BatchActionData: &events.BatchActionData{
