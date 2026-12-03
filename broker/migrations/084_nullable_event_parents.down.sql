@@ -1,44 +1,3 @@
--- Rewrite parent IDs on archived event rows, preserving array order and
--- leaving omitted keys (including anonymized events) and payloads intact.
-CREATE FUNCTION pg_temp.rewrite_archive_event_parents(events JSONB) RETURNS JSONB
-LANGUAGE sql AS $$
-    SELECT COALESCE(jsonb_agg(
-        CASE WHEN jsonb_typeof(value) = 'object' THEN value
-        || CASE WHEN value->'ill_transaction_id' = 'null'::jsonb
-                THEN '{"ill_transaction_id":"00000000-0000-0000-0000-000000000001"}'::jsonb ELSE '{}'::jsonb END
-        || CASE WHEN value->'patron_request_id' = 'null'::jsonb
-                THEN '{"patron_request_id":"00000000-0000-0000-0000-000000000002"}'::jsonb ELSE '{}'::jsonb END
-        ELSE value END ORDER BY ordinal), '[]'::jsonb)
-    FROM jsonb_array_elements(events) WITH ORDINALITY AS e(value, ordinal);
-$$;
-
-UPDATE archived_ill_transactions
-SET events = pg_temp.rewrite_archive_event_parents(events)
-WHERE events @> '[{"ill_transaction_id":null}]'
-   OR events @> '[{"patron_request_id":null}]';
-
-UPDATE archived_resource
-SET bundle = bundle || (
-    SELECT jsonb_object_agg(key, pg_temp.rewrite_archive_event_parents(value))
-    FROM jsonb_each(bundle) AS section(key, value)
-    WHERE key IN ('illTransactionEvents', 'patronRequestEvents')
-      AND jsonb_typeof(value) = 'array'
-)
-WHERE bundle->'illTransactionEvents' @> '[{"ill_transaction_id":null}]'
-   OR bundle->'illTransactionEvents' @> '[{"patron_request_id":null}]'
-   OR bundle->'patronRequestEvents' @> '[{"ill_transaction_id":null}]'
-   OR bundle->'patronRequestEvents' @> '[{"patron_request_id":null}]';
-
-DROP FUNCTION pg_temp.rewrite_archive_event_parents(JSONB);
-
-ALTER TABLE ill_transaction DROP CONSTRAINT ill_transaction_reserved_event_parent_id;
-ALTER TABLE patron_request DROP CONSTRAINT patron_request_reserved_event_parent_id;
-
-INSERT INTO ill_transaction (id, timestamp, ill_transaction_data)
-VALUES ('00000000-0000-0000-0000-000000000001', now(), '{}');
-INSERT INTO patron_request (id, state, side)
-VALUES ('00000000-0000-0000-0000-000000000002', 'NEW', 'borrowing');
-
 UPDATE event
 SET ill_transaction_id = COALESCE(ill_transaction_id, '00000000-0000-0000-0000-000000000001'),
     patron_request_id = COALESCE(patron_request_id, '00000000-0000-0000-0000-000000000002')
@@ -48,28 +7,6 @@ ALTER TABLE event
     ALTER COLUMN ill_transaction_id SET NOT NULL,
     ALTER COLUMN patron_request_id SET NOT NULL,
     ALTER COLUMN patron_request_id SET DEFAULT '00000000-0000-0000-0000-000000000002';
-
-CREATE OR REPLACE FUNCTION prevent_synthetic_parent_delete()
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-    RAISE EXCEPTION 'synthetic parent % cannot be deleted', OLD.id
-        USING ERRCODE = 'integrity_constraint_violation';
-END;
-$$;
-
-CREATE TRIGGER prevent_synthetic_ill_transaction_delete
-    BEFORE DELETE ON ill_transaction
-    FOR EACH ROW
-    WHEN (OLD.id = '00000000-0000-0000-0000-000000000001')
-    EXECUTE FUNCTION prevent_synthetic_parent_delete();
-
-CREATE TRIGGER prevent_synthetic_patron_request_delete
-    BEFORE DELETE ON patron_request
-    FOR EACH ROW
-    WHEN (OLD.id = '00000000-0000-0000-0000-000000000002')
-    EXECUTE FUNCTION prevent_synthetic_parent_delete();
 
 CREATE OR REPLACE FUNCTION archive_ill_transaction(
     p_id TEXT, p_owner TEXT, p_version TEXT, p_cutoff TIMESTAMP, p_anonymize BOOLEAN

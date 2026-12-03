@@ -120,7 +120,14 @@ func TestBatchActionRetentionKeepsPatronRequestEvents(t *testing.T) {
 			BatchActionData: &events.BatchActionData{TaskId: taskID},
 		}},
 	}
+	run.IllTransactionID = pgtype.Text{String: events.LegacyIllTransactionParentID, Valid: true}
+	run.PatronRequestID = pgtype.Text{String: events.LegacyPatronRequestParentID, Valid: true}
 	old, err := eventRepo.SaveEvent(appCtx, run)
+	require.NoError(t, err)
+	run.ID = uuid.NewString()
+	run.IllTransactionID = pgtype.Text{}
+	run.PatronRequestID = pgtype.Text{}
+	oldNullable, err := eventRepo.SaveEvent(appCtx, run)
 	require.NoError(t, err)
 	run.ID = uuid.NewString()
 	run.Timestamp.Time = now
@@ -136,6 +143,8 @@ func TestBatchActionRetentionKeepsPatronRequestEvents(t *testing.T) {
 
 	require.NoError(t, schedRepo.DeleteOldBatchActionRunEvents(appCtx, current.ID, taskID, 0))
 	_, err = eventRepo.GetEvent(appCtx, old.ID)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+	_, err = eventRepo.GetEvent(appCtx, oldNullable.ID)
 	require.ErrorIs(t, err, pgx.ErrNoRows)
 	_, err = eventRepo.GetEvent(appCtx, current.ID)
 	require.NoError(t, err)

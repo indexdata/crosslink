@@ -96,6 +96,47 @@ func TestArchiveIllTransactionBundleAndLendingPreservation(t *testing.T) {
 		})
 	}
 }
+
+func TestArchiveIncludesIllEventsWithBothParentFormats(t *testing.T) {
+	for _, resourceType := range []string{"ill-transaction", "borrowing-patron-request"} {
+		t.Run(resourceType, func(t *testing.T) {
+			f := createBorrowingArchiveFixture(t)
+			pr := prRepo.(*pr_db.PgPrRepo)
+			legacyEventID := uuid.NewString()
+			_, err := pr.Pool.Exec(appCtx, `INSERT INTO event
+				(id, timestamp, ill_transaction_id, patron_request_id, event_type, event_name, event_status, last_signal)
+				SELECT $1, timestamp, ill_transaction_id, $2, event_type, event_name, event_status, last_signal
+				FROM event WHERE id=$3`, legacyEventID, events.LegacyPatronRequestParentID, f.transactionEvent)
+			require.NoError(t, err)
+
+			resourceID := f.pr
+			if resourceType == "ill-transaction" {
+				_, err = pr.Pool.Exec(appCtx, `DELETE FROM patron_request WHERE id=$1`, f.pr)
+				require.NoError(t, err)
+				ill := ill_db.CreateIllRepo(pr.Pool).(*ill_db.PgIllRepo)
+				archived, archiveErr := ill.ArchiveIllTransaction(appCtx, transactionCandidate(t, ill, f.transaction), f.owner, time.Now(), false)
+				require.NoError(t, archiveErr)
+				require.True(t, archived)
+				resourceID = f.transaction
+			} else {
+				result, archiveErr := pr.ArchiveBorrowingRequest(appCtx, archiveFixtureRequest(f), f.owner, time.Now(), false)
+				require.NoError(t, archiveErr)
+				require.Equal(t, pr_db.ArchiveResultArchived, result)
+			}
+
+			var archivedEvents, detachedLegacyEvent bool
+			require.NoError(t, pr.Pool.QueryRow(appCtx, `SELECT
+				bundle->'illTransactionEvents' @> jsonb_build_array(
+					jsonb_build_object('id', $3::text), jsonb_build_object('id', $4::text)),
+				EXISTS (SELECT 1 FROM event WHERE id=$4)
+				FROM archived_resource WHERE resource_type=$1 AND resource_id=$2`,
+				resourceType, resourceID, f.transactionEvent, legacyEventID).Scan(&archivedEvents, &detachedLegacyEvent))
+			require.True(t, archivedEvents)
+			require.False(t, detachedLegacyEvent)
+		})
+	}
+}
+
 func TestArchiveIllTransactionEligibility(t *testing.T) {
 	for _, condition := range []string{"borrowing", "owner", "age", "changed", "lending active", "transaction task", "lending task", "availability", "locked event"} {
 		t.Run(condition, func(t *testing.T) {

@@ -486,11 +486,12 @@ Optionally, with `DB_MIGRATE` off, migrations can be performed separately and th
 
 ### Upgrading across migration 084
 
-Migration 084 replaces synthetic event parent IDs with SQL `NULL`. The former
-placeholder IDs stay reserved so a downgrade can restore the placeholder rows.
-Broker versions on either side of the migration require their matching schema.
-Schedule a maintenance window for every broker that shares the affected
-database schema.
+Migration 084 makes both event parent columns nullable. New events use SQL
+`NULL` for missing parents. Existing events keep their stored IDs, and the
+synthetic parent rows remain protected from deletion. The broker treats both
+representations as a missing parent. Broker versions on either side of the
+migration require their matching schema. Schedule a maintenance window for
+every broker that shares the affected database schema.
 
 1. Pause incoming requests and scheduled work, let in-flight work finish, and
    stop every broker replica. For Kubernetes, suspend any autoscaler or
@@ -503,17 +504,19 @@ database schema.
 3. After migration succeeds, start the new replicas and verify broker
    readiness before resuming traffic and scheduled work.
 
-The migration updates archived event snapshots first, then holds an
-`ACCESS EXCLUSIVE` lock on `event` until commit. The live backfill touches
-most event rows and updates their indexes. Rehearse on a production-sized
-copy to measure the maintenance window and WAL volume.
+The upgrade takes an `ACCESS EXCLUSIVE` lock on `event` for the metadata change
+and holds it until commit. Long-running transactions can delay lock acquisition.
+Existing archived snapshots retain their original parent IDs across upgrades and
+downgrades.
 
 To roll back from schema version 084, stop all broker replicas again. From the
 `broker` directory of the migration 084 release, run
 `migrate -path ./migrations -database "$BROKER_MIGRATION_DATABASE_URL" down 1`
 with the same migration credentials and schema in the connection URL. This
-restores the synthetic parents, archive functions, and required event columns.
-Redeploy the previous broker release after the database is back at version 083.
+fills in synthetic parent IDs where events contain `NULL`, scans `event` to
+restore `NOT NULL`, and restores the previous archive functions. Rehearse the
+downgrade on a production-sized copy to measure its runtime. Redeploy the
+previous broker release after the database is back at version 083.
 
 To run locally in a container, there is a `docker-compose.yml` file prepared with both the app and the DB.
 

@@ -299,7 +299,9 @@ func TestGetBatchActionsIdEvents_OK(t *testing.T) {
 		{
 			ID: "event-3", EventName: events.EventNameInvokeBackgroundAction,
 			EventType: events.EventTypeTask, EventStatus: events.EventStatusSuccess,
-			Timestamp: pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
+			IllTransactionID: pgtype.Text{String: events.LegacyIllTransactionParentID, Valid: true},
+			PatronRequestID:  pgtype.Text{String: events.LegacyPatronRequestParentID, Valid: true},
+			Timestamp:        pgtype.Timestamp{Time: time.Now().UTC(), Valid: true},
 		},
 	}, nil)
 
@@ -320,6 +322,7 @@ func TestGetBatchActionsIdEvents_OK(t *testing.T) {
 	assert.Empty(t, resp.Items[0].IllTransactionID)
 	assert.Equal(t, "pr-1", *resp.Items[1].PatronRequestID)
 	assert.Nil(t, resp.Items[2].PatronRequestID)
+	assert.Empty(t, resp.Items[2].IllTransactionID)
 	repo.AssertExpectations(t)
 	eventRepo.AssertExpectations(t)
 }

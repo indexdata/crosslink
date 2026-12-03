@@ -2,18 +2,21 @@
 SELECT sqlc.embed(patron_request)
 FROM patron_request
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
 LIMIT 1;
 
 -- name: GetPatronRequestSearchView :one
 SELECT sqlc.embed(patron_request_search_view)
 FROM patron_request_search_view
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
 LIMIT 1;
 
 -- name: GetPatronRequestByIdForUpdate :one
 SELECT sqlc.embed(patron_request)
 FROM patron_request
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000002'
     FOR UPDATE
     LIMIT 1;
 

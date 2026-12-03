@@ -48,9 +48,11 @@ WHERE event.id <> sqlc.arg(id)
   AND (event.timestamp, event.id) < (sqlc.arg(timestamp), sqlc.arg(id))
   AND event.id NOT IN (SELECT parent_id FROM ancestors WHERE parent_id IS NOT NULL)
   AND (event.patron_request_id = sqlc.narg(patron_request_id)
-       OR (event.patron_request_id IS NULL AND sqlc.narg(patron_request_id)::varchar IS NULL))
+       OR (NULLIF(sqlc.narg(patron_request_id)::varchar, '00000000-0000-0000-0000-000000000002') IS NULL
+           AND (event.patron_request_id IS NULL OR event.patron_request_id = '00000000-0000-0000-0000-000000000002')))
   AND (event.ill_transaction_id = sqlc.narg(ill_transaction_id)
-       OR (event.ill_transaction_id IS NULL AND sqlc.narg(ill_transaction_id)::varchar IS NULL))
+       OR (NULLIF(sqlc.narg(ill_transaction_id)::varchar, '00000000-0000-0000-0000-000000000001') IS NULL
+           AND (event.ill_transaction_id IS NULL OR event.ill_transaction_id = '00000000-0000-0000-0000-000000000001')))
 ORDER BY event.timestamp, event.id
 LIMIT 1;
 
@@ -145,12 +147,12 @@ WHERE event_name IN ('invoke-batch-action', 'invoke-background-action')
         UPDATE event
         SET parent_id = NULL
         WHERE parent_id IN (SELECT id FROM event
-            WHERE patron_request_id IS NULL AND
+            WHERE (patron_request_id IS NULL OR patron_request_id = '00000000-0000-0000-0000-000000000002') AND
                 (id IN (SELECT id FROM old_runs) OR
             parent_id IN (SELECT id FROM old_runs)))
     )
     DELETE FROM event
-    WHERE patron_request_id IS NULL AND
+    WHERE (patron_request_id IS NULL OR patron_request_id = '00000000-0000-0000-0000-000000000002') AND
         (id IN (SELECT id FROM old_runs) OR
           parent_id IN (SELECT id FROM old_runs));
 

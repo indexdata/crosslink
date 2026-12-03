@@ -2,15 +2,15 @@ package db
 
 import (
 	"net/url"
-	"os"
 	"testing"
+	"time"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/google/uuid"
 	"github.com/indexdata/crosslink/broker/app"
+	"github.com/indexdata/crosslink/broker/events"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
@@ -50,8 +50,8 @@ func openBrokerMigrationAt(t *testing.T, version uint) (*migrate.Migrate, *pgxpo
 
 func TestNullableEventParentsMigrationRoundTrip(t *testing.T) {
 	const (
-		legacyIllID = "00000000-0000-0000-0000-000000000001"
-		legacyPrID  = "00000000-0000-0000-0000-000000000002"
+		legacyIllID = events.LegacyIllTransactionParentID
+		legacyPrID  = events.LegacyPatronRequestParentID
 	)
 	m, pool := openBrokerMigrationAt(t, 83)
 	_, err := pool.Exec(appCtx, `
@@ -88,67 +88,37 @@ func TestNullableEventParentsMigrationRoundTrip(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	// An unexpected dependent row must stop the migration before it can cascade.
-	_, err = pool.Exec(appCtx, `INSERT INTO imported_patron_request (id) VALUES ($1)`, legacyPrID)
-	require.NoError(t, err)
-	up, err := os.ReadFile("../../../migrations/084_nullable_event_parents.up.sql")
-	require.NoError(t, err)
-	_, err = pool.Exec(appCtx, string(up))
-	require.ErrorContains(t, err, "unexpected non-event reference")
-	var ref string
-	require.NoError(t, pool.QueryRow(appCtx, `DELETE FROM imported_patron_request WHERE id=$1 RETURNING id`, legacyPrID).Scan(&ref))
-	require.Equal(t, legacyPrID, ref)
-
 	eventRepo := app.CreateEventRepo(pool)
-	checkLiveParents := func(t *testing.T, nullable bool) {
+	checkLegacyEvents := func(t *testing.T) {
 		t.Helper()
 		for _, f := range fixtures {
-			wantIll := pgtype.Text{String: f.illID, Valid: true}
-			wantPr := pgtype.Text{String: f.prID, Valid: true}
-			if nullable && f.illID == legacyIllID {
-				wantIll = pgtype.Text{}
-			}
-			if nullable && f.prID == legacyPrID {
-				wantPr = pgtype.Text{}
-			}
 			entry, err := eventRepo.GetEvent(appCtx, f.id)
 			require.NoError(t, err)
-			require.Equal(t, wantIll, entry.IllTransactionID, f.id)
-			require.Equal(t, wantPr, entry.PatronRequestID, f.id)
+			require.Equal(t, pgtype.Text{String: f.illID, Valid: true}, entry.IllTransactionID, f.id)
+			require.Equal(t, pgtype.Text{String: f.prID, Valid: true}, entry.PatronRequestID, f.id)
 			require.Equal(t, "keep", entry.EventData.Note)
 			require.Equal(t, "task_created", entry.LastSignal)
 		}
 	}
-	checkArchiveParents := func(t *testing.T, wantIll, wantPr pgtype.Text) {
+	readArchives := func(t *testing.T) string {
 		t.Helper()
-		var ill, pr, metadata pgtype.Text
-		require.NoError(t, pool.QueryRow(appCtx, `SELECT
-			bundle#>>'{patronRequestEvents,0,ill_transaction_id}',
-			bundle#>>'{illTransactionEvents,0,patron_request_id}',
-			bundle#>>'{metadata,patron_request_id}'
-			FROM archived_resource WHERE resource_id='archived'`).Scan(&ill, &pr, &metadata))
-		require.Equal(t, wantIll, ill)
-		require.Equal(t, wantPr, pr)
-		require.Equal(t, legacyPrID, metadata.String)
-		var omitted, unchanged bool
-		require.NoError(t, pool.QueryRow(appCtx, `SELECT events#>>'{0,patron_request_id}',
-			NOT ((events->1) ? 'patron_request_id')
-			FROM archived_ill_transactions WHERE ill_transaction->>'id'='older'`).Scan(&pr, &omitted))
-		require.Equal(t, wantPr, pr)
-		require.True(t, omitted)
-		require.NoError(t, pool.QueryRow(appCtx, `SELECT
-			bundle = '{"patronRequestEvents":[{"event_status":"SUCCESS"}]}'::jsonb
-			FROM archived_resource WHERE resource_id='anonymous'`).Scan(&unchanged))
-		require.True(t, unchanged)
+		var snapshot string
+		require.NoError(t, pool.QueryRow(appCtx, `SELECT jsonb_build_array(
+			(SELECT jsonb_agg(to_jsonb(r) ORDER BY resource_type, resource_id)
+			 FROM archived_resource r),
+			(SELECT jsonb_agg(to_jsonb(a) ORDER BY ill_transaction->>'id')
+			 FROM archived_ill_transactions a)
+		)::text`).Scan(&snapshot))
+		return snapshot
 	}
-	checkSchema := func(t *testing.T, parentCount int, nullable, defaultPr bool) {
+	checkSchema := func(t *testing.T, nullable bool) {
 		t.Helper()
 		var count, nullableColumns int
 		var prDefault pgtype.Text
 		require.NoError(t, pool.QueryRow(appCtx, `SELECT
 			(SELECT count(*) FROM ill_transaction WHERE id=$1)
 			+ (SELECT count(*) FROM patron_request WHERE id=$2)`, legacyIllID, legacyPrID).Scan(&count))
-		require.Equal(t, parentCount, count)
+		require.Equal(t, 2, count)
 		require.NoError(t, pool.QueryRow(appCtx, `SELECT count(*) FILTER (WHERE is_nullable='YES'),
 			max(column_default) FILTER (WHERE column_name='patron_request_id')
 			FROM information_schema.columns WHERE table_schema=current_schema()
@@ -159,36 +129,64 @@ func TestNullableEventParentsMigrationRoundTrip(t *testing.T) {
 		} else {
 			require.Zero(t, nullableColumns)
 		}
-		require.Equal(t, defaultPr, prDefault.Valid)
+		require.Equal(t, !nullable, prDefault.Valid)
 	}
-
-	require.NoError(t, m.Steps(1))
-	checkSchema(t, 0, true, false)
-	checkLiveParents(t, true)
-	checkArchiveParents(t, pgtype.Text{}, pgtype.Text{})
-
-	for _, attempt := range []struct{ id, insert string }{
-		{legacyIllID, `INSERT INTO ill_transaction (id,timestamp,ill_transaction_data) VALUES ($1,now(),'{}')`},
-		{legacyPrID, `INSERT INTO patron_request (id,state,side) VALUES ($1,'NEW','borrowing')`},
-	} {
-		_, err := pool.Exec(appCtx, attempt.insert, attempt.id)
-		var pgErr *pgconn.PgError
-		require.ErrorAs(t, err, &pgErr, "former parent ID %s must stay reserved for rollback", attempt.id)
-		require.Equal(t, "23514", pgErr.Code)
-	}
-
-	require.NoError(t, m.Steps(-1))
-	checkSchema(t, 2, false, true)
-	checkLiveParents(t, false)
-	checkArchiveParents(t, pgtype.Text{String: legacyIllID, Valid: true}, pgtype.Text{String: legacyPrID, Valid: true})
-	for _, statement := range []string{
-		"DELETE FROM ill_transaction WHERE id='" + legacyIllID + "'",
-		"DELETE FROM patron_request WHERE id='" + legacyPrID + "'",
-	} {
-		_, err := pool.Exec(appCtx, statement)
+	checkDeleteProtection := func(t *testing.T) {
+		t.Helper()
+		_, err := pool.Exec(appCtx, `DELETE FROM ill_transaction WHERE id=$1`, legacyIllID)
+		require.ErrorContains(t, err, "synthetic parent")
+		_, err = pool.Exec(appCtx, `DELETE FROM patron_request WHERE id=$1`, legacyPrID)
 		require.ErrorContains(t, err, "synthetic parent")
 	}
+
+	wantArchives := readArchives(t)
 	require.NoError(t, m.Steps(1))
-	checkLiveParents(t, true)
-	checkArchiveParents(t, pgtype.Text{}, pgtype.Text{})
+	checkSchema(t, true)
+	checkDeleteProtection(t)
+	checkLegacyEvents(t)
+	require.Equal(t, wantArchives, readArchives(t))
+
+	older, err := eventRepo.GetEvent(appCtx, "scheduler")
+	require.NoError(t, err)
+	newer, err := eventRepo.SaveEvent(appCtx, events.SaveEventParams{
+		ID: "newer", Timestamp: pgtype.Timestamp{Time: older.Timestamp.Time.Add(time.Second), Valid: true},
+		EventType: older.EventType, EventName: older.EventName, EventStatus: older.EventStatus,
+	})
+	require.NoError(t, err)
+	require.False(t, newer.IllTransactionID.Valid)
+	require.False(t, newer.PatronRequestID.Valid)
+	conflict, err := eventRepo.GetOlderIncompleteEvent(appCtx, newer)
+	require.NoError(t, err)
+	require.Equal(t, older.ID, conflict.ID)
+
+	// Exercise rollback with snapshots that contain explicit null parents.
+	_, err = pool.Exec(appCtx, `
+		INSERT INTO archived_resource (owner,resource_type,resource_id,schema_version,anonymized,bundle)
+		SELECT 'owner','ill-transaction','newer',1,false,jsonb_build_object(
+			'illTransactionEvents',jsonb_build_array(to_jsonb(e)))
+		FROM event e WHERE e.id='newer';
+		INSERT INTO archived_ill_transactions (ill_transaction,events,located_suppliers)
+		SELECT '{"id":"newer"}',jsonb_build_array(to_jsonb(e)),'[]'
+		FROM event e WHERE e.id='newer';
+	`)
+	require.NoError(t, err)
+	wantArchives = readArchives(t)
+
+	require.NoError(t, m.Steps(-1))
+	checkSchema(t, false)
+	checkDeleteProtection(t)
+	checkLegacyEvents(t)
+	require.Equal(t, wantArchives, readArchives(t))
+	rolledBack, err := eventRepo.GetEvent(appCtx, newer.ID)
+	require.NoError(t, err)
+	require.Equal(t, older.IllTransactionID, rolledBack.IllTransactionID)
+	require.Equal(t, older.PatronRequestID, rolledBack.PatronRequestID)
+
+	require.NoError(t, m.Steps(1))
+	checkSchema(t, true)
+	checkLegacyEvents(t)
+	reupgraded, err := eventRepo.GetEvent(appCtx, newer.ID)
+	require.NoError(t, err)
+	require.Equal(t, rolledBack, reupgraded)
+	require.Equal(t, wantArchives, readArchives(t))
 }

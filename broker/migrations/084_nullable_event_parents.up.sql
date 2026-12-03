@@ -1,95 +1,23 @@
--- The synthetic rows should only have been used as event parents. Abort
--- instead of cascading through unexpected data when deleting them.
-DO $$
-DECLARE
-    synthetic_ill_id CONSTANT TEXT := '00000000-0000-0000-0000-000000000001';
-    synthetic_pr_id CONSTANT TEXT := '00000000-0000-0000-0000-000000000002';
-BEGIN
-    PERFORM 1 FROM ill_transaction WHERE id = synthetic_ill_id FOR UPDATE;
-    PERFORM 1 FROM patron_request WHERE id = synthetic_pr_id FOR UPDATE;
-    IF EXISTS (SELECT 1 FROM located_supplier WHERE ill_transaction_id = synthetic_ill_id)
-       OR EXISTS (SELECT 1 FROM availability_attempt WHERE ill_transaction_id = synthetic_ill_id)
-       OR EXISTS (SELECT 1 FROM item WHERE pr_id = synthetic_pr_id)
-       OR EXISTS (SELECT 1 FROM notification WHERE pr_id = synthetic_pr_id)
-       OR EXISTS (SELECT 1 FROM imported_patron_request WHERE id = synthetic_pr_id)
-       OR EXISTS (SELECT 1 FROM patron_request WHERE prev_req_id = synthetic_pr_id OR next_req_id = synthetic_pr_id)
-    THEN
-        RAISE EXCEPTION 'unexpected non-event reference to a synthetic event parent';
-    END IF;
-END;
-$$;
-
--- Rewrite parent IDs on archived event rows, preserving array order and
--- leaving omitted keys (including anonymized events) and payloads intact.
-CREATE FUNCTION pg_temp.rewrite_archive_event_parents(events JSONB) RETURNS JSONB
-LANGUAGE sql AS $$
-    SELECT COALESCE(jsonb_agg(
-        CASE WHEN jsonb_typeof(value) = 'object' THEN value
-        || CASE WHEN value->'ill_transaction_id' = '"00000000-0000-0000-0000-000000000001"'::jsonb
-                THEN '{"ill_transaction_id":null}'::jsonb ELSE '{}'::jsonb END
-        || CASE WHEN value->'patron_request_id' = '"00000000-0000-0000-0000-000000000002"'::jsonb
-                THEN '{"patron_request_id":null}'::jsonb ELSE '{}'::jsonb END
-        ELSE value END ORDER BY ordinal), '[]'::jsonb)
-    FROM jsonb_array_elements(events) WITH ORDINALITY AS e(value, ordinal);
-$$;
-
-UPDATE archived_ill_transactions
-SET events = pg_temp.rewrite_archive_event_parents(events)
-WHERE events @> '[{"ill_transaction_id":"00000000-0000-0000-0000-000000000001"}]'
-   OR events @> '[{"patron_request_id":"00000000-0000-0000-0000-000000000002"}]';
-
-UPDATE archived_resource
-SET bundle = bundle || (
-    SELECT jsonb_object_agg(key, pg_temp.rewrite_archive_event_parents(value))
-    FROM jsonb_each(bundle) AS section(key, value)
-    WHERE key IN ('illTransactionEvents', 'patronRequestEvents')
-      AND jsonb_typeof(value) = 'array'
-)
-WHERE bundle->'illTransactionEvents' @> '[{"ill_transaction_id":"00000000-0000-0000-0000-000000000001"}]'
-   OR bundle->'illTransactionEvents' @> '[{"patron_request_id":"00000000-0000-0000-0000-000000000002"}]'
-   OR bundle->'patronRequestEvents' @> '[{"ill_transaction_id":"00000000-0000-0000-0000-000000000001"}]'
-   OR bundle->'patronRequestEvents' @> '[{"patron_request_id":"00000000-0000-0000-0000-000000000002"}]';
-
-DROP FUNCTION pg_temp.rewrite_archive_event_parents(JSONB);
-
--- Take the exclusive event lock after updating historical archive snapshots.
+-- Existing events may still reference the synthetic parents protected by migration 054.
 ALTER TABLE event
     ALTER COLUMN ill_transaction_id DROP NOT NULL,
     ALTER COLUMN ill_transaction_id DROP DEFAULT,
     ALTER COLUMN patron_request_id DROP NOT NULL,
     ALTER COLUMN patron_request_id DROP DEFAULT;
 
-UPDATE event
-SET ill_transaction_id = NULLIF(ill_transaction_id, '00000000-0000-0000-0000-000000000001'),
-    patron_request_id = NULLIF(patron_request_id, '00000000-0000-0000-0000-000000000002')
-WHERE ill_transaction_id = '00000000-0000-0000-0000-000000000001'
-   OR patron_request_id = '00000000-0000-0000-0000-000000000002';
-
-DROP TRIGGER prevent_synthetic_ill_transaction_delete ON ill_transaction;
-DROP TRIGGER prevent_synthetic_patron_request_delete ON patron_request;
-DROP FUNCTION prevent_synthetic_parent_delete();
-
--- Reserve both IDs for downgrade. The deletes below remove the only rows
--- that could violate these constraints, so no validation scans are needed.
-ALTER TABLE ill_transaction ADD CONSTRAINT ill_transaction_reserved_event_parent_id
-    CHECK (id <> '00000000-0000-0000-0000-000000000001') NOT VALID;
-ALTER TABLE patron_request ADD CONSTRAINT patron_request_reserved_event_parent_id
-    CHECK (id <> '00000000-0000-0000-0000-000000000002') NOT VALID;
-
-DELETE FROM ill_transaction WHERE id = '00000000-0000-0000-0000-000000000001';
-DELETE FROM patron_request WHERE id = '00000000-0000-0000-0000-000000000002';
-
 CREATE OR REPLACE FUNCTION archive_ill_transaction(
     p_id TEXT, p_owner TEXT, p_version TEXT, p_cutoff TIMESTAMP, p_anonymize BOOLEAN
 ) RETURNS BOOLEAN
 LANGUAGE plpgsql AS $$
 DECLARE
+    synthetic_pr_id CONSTANT TEXT := '00000000-0000-0000-0000-000000000002';
     v_transaction ill_transaction%ROWTYPE;
     v_bundle JSONB;
 BEGIN
     SELECT * INTO v_transaction FROM ill_transaction
      WHERE id = p_id AND requester_symbol = p_owner AND xmin::text = p_version
        AND timestamp <= p_cutoff
+       AND id <> '00000000-0000-0000-0000-000000000001'
      FOR UPDATE NOWAIT;
     IF NOT FOUND THEN
         RETURN FALSE;
@@ -134,7 +62,7 @@ BEGIN
         'illTransaction', to_jsonb(v_transaction),
         'illTransactionEvents', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.timestamp, e.id)
             FROM event e WHERE e.ill_transaction_id = p_id
-              AND e.patron_request_id IS NULL), '[]'::jsonb),
+              AND (e.patron_request_id IS NULL OR e.patron_request_id = synthetic_pr_id)), '[]'::jsonb),
         'locatedSuppliers', COALESCE((SELECT jsonb_agg(to_jsonb(ls) ORDER BY ls.ordinal, ls.id)
             FROM located_supplier ls WHERE ls.ill_transaction_id = p_id), '[]'::jsonb)
     ) INTO v_bundle;
@@ -150,7 +78,7 @@ BEGIN
     -- Lending requests retain ownership of their events.
     UPDATE event SET ill_transaction_id = NULL
      WHERE ill_transaction_id = p_id
-       AND patron_request_id IS NOT NULL;
+       AND patron_request_id <> synthetic_pr_id;
     DELETE FROM ill_transaction WHERE id = p_id;
     RETURN TRUE;
 EXCEPTION WHEN lock_not_available THEN
@@ -164,6 +92,7 @@ CREATE OR REPLACE FUNCTION archive_borrowing_request_result(
 ) RETURNS TEXT
 LANGUAGE plpgsql AS $$
 DECLARE
+    synthetic_pr_id CONSTANT TEXT := '00000000-0000-0000-0000-000000000002';
     v_pr patron_request%ROWTYPE;
     v_transaction_id TEXT;
     v_bundle JSONB;
@@ -277,7 +206,7 @@ BEGIN
         'illTransaction', (SELECT to_jsonb(t) FROM ill_transaction t WHERE t.id = v_transaction_id),
         'illTransactionEvents', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.timestamp, e.id)
             FROM event e WHERE e.ill_transaction_id = v_transaction_id
-              AND e.patron_request_id IS NULL), '[]'::jsonb),
+              AND (e.patron_request_id IS NULL OR e.patron_request_id = synthetic_pr_id)), '[]'::jsonb),
         'locatedSuppliers', COALESCE((SELECT jsonb_agg(to_jsonb(ls) ORDER BY ls.ordinal, ls.id)
             FROM located_supplier ls WHERE ls.ill_transaction_id = v_transaction_id), '[]'::jsonb)
     ) INTO v_bundle;
@@ -295,7 +224,7 @@ BEGIN
     IF v_transaction_id IS NOT NULL THEN
         UPDATE event SET ill_transaction_id = NULL
          WHERE ill_transaction_id = v_transaction_id
-           AND patron_request_id <> p_id;
+           AND patron_request_id NOT IN (p_id, synthetic_pr_id);
     END IF;
     DELETE FROM patron_request WHERE id = p_id;
     IF v_transaction_id IS NOT NULL THEN

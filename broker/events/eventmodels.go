@@ -32,6 +32,13 @@ const (
 	EventDomainScheduler      EventDomain = "SCHEDULER"
 )
 
+const (
+	// LegacyIllTransactionParentID represents a missing ILL parent on older events.
+	LegacyIllTransactionParentID = "00000000-0000-0000-0000-000000000001"
+	// LegacyPatronRequestParentID represents a missing patron request parent on older events.
+	LegacyPatronRequestParentID = "00000000-0000-0000-0000-000000000002"
+)
+
 type EventName string
 
 const (

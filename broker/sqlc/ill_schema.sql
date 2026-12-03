@@ -39,9 +39,6 @@ CREATE TABLE ill_transaction
     UNIQUE (requester_request_id)
 );
 
-ALTER TABLE ill_transaction ADD CONSTRAINT ill_transaction_reserved_event_parent_id
-    CHECK (id <> '00000000-0000-0000-0000-000000000001') NOT VALID;
-
 CREATE TABLE located_supplier
 (
     id                  VARCHAR PRIMARY KEY,

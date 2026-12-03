@@ -599,6 +599,12 @@ func (a *ApiHandler) GetLocatedSuppliers(w http.ResponseWriter, r *http.Request,
 
 // ToApiEvent maps an event with the parent IDs visible to the caller.
 func ToApiEvent(event events.Event, illID, prID pgtype.Text) oapi.Event {
+	if illID.String == events.LegacyIllTransactionParentID {
+		illID = pgtype.Text{}
+	}
+	if prID.String == events.LegacyPatronRequestParentID {
+		prID = pgtype.Text{}
+	}
 	api := oapi.Event{
 		Id:               event.ID,
 		Timestamp:        event.Timestamp.Time,

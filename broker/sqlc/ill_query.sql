@@ -49,6 +49,7 @@ WHERE id = $1;
 SELECT sqlc.embed(ill_transaction)
 FROM ill_transaction
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000001'
 LIMIT 1;
 
 -- name: GetIllTransactionByRequesterId :many
@@ -78,6 +79,7 @@ WHERE peer_id = $1;
 SELECT sqlc.embed(ill_transaction)
 FROM ill_transaction
 WHERE id = $1
+  AND id <> '00000000-0000-0000-0000-000000000001'
     FOR UPDATE
 LIMIT 1;
 
@@ -97,6 +99,7 @@ LIMIT 1;
 -- name: ListIllTransactions :many
 SELECT sqlc.embed(ill_transaction), COUNT(*) OVER () as full_count
 FROM ill_transaction
+WHERE id <> '00000000-0000-0000-0000-000000000001'
 ORDER BY timestamp
 LIMIT $1 OFFSET $2;
 
@@ -314,6 +317,7 @@ DELETE FROM availability_attempt WHERE ill_transaction_id = $1;
 SELECT id, xmin::text AS version
 FROM ill_transaction
 WHERE id > $2::text
+  AND id <> '00000000-0000-0000-0000-000000000001'
 ORDER BY id
 LIMIT $1;
 
