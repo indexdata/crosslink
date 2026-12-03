@@ -25,8 +25,8 @@ func (m *MockLookupShared) Lookup(params LookupParams) (LookupResult, error) {
 	i := 1
 	for _, id := range ids {
 		if id == "" {
-			// if the identifier is empty, we return an error to simulate a missing parameter
-			return &result, errors.New("missing lookup parameter: identifier")
+			// an empty identifier is reported like a real adapter's missing parameters
+			return &result, newMissingLookupParametersError("missing lookup parameter: identifier")
 		}
 		// LookupResult should return an error if the identifier is "error"
 		if id == "error" {

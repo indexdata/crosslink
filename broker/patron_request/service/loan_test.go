@@ -241,7 +241,7 @@ func TestShippingRetryRecalculatesDueDate(t *testing.T) {
 			creator.On("GetAdapter", pr.SupplierSymbol.String).Return(adapter, nil)
 			svc := CreatePatronRequestActionService(repo, directory, new(MockEventBus), sender, creator, nil, nil, nil)
 			action := LenderActionShip
-			event := events.Event{ID: "ship", PatronRequestID: pr.ID, EventData: events.EventData{
+			event := events.Event{ID: "ship", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{
 				CommonEventData: events.CommonEventData{Action: &action},
 				CustomData:      map[string]any{"dueDate": tc.initialManual},
 			}}
@@ -454,7 +454,7 @@ func TestRequesterRenewDispatch(t *testing.T) {
 	creator.On("GetAdapter", pr.RequesterSymbol.String).Return(&lms.LmsAdapterManual{}, nil)
 	svc := CreatePatronRequestActionService(repo, new(IllRepoMock), new(MockEventBus), sender, creator, nil, nil, nil)
 	action := BorrowerActionRenew
-	event := events.Event{ID: "event", PatronRequestID: pr.ID, EventData: events.EventData{
+	event := events.Event{ID: "event", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action}, CustomData: map[string]any{"note": "please renew"},
 	}}
 	status, _ := svc.handleInvokeAction(appCtx, event)
@@ -485,7 +485,7 @@ func TestSupplierOverdueAndRenewalSendBeforeTransition(t *testing.T) {
 			creator.On("GetAdapter", pr.SupplierSymbol.String).Return(&lms.LmsAdapterManual{}, nil)
 			svc := CreatePatronRequestActionService(repo, new(IllRepoMock), new(MockEventBus), sender, creator, nil, nil, nil)
 			futureDue := time.Now().UTC().AddDate(0, 0, 14).Format(time.RFC3339)
-			event := events.Event{ID: "event", PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: map[string]any{"dueDate": futureDue, "note": "renewal decision"}}}
+			event := events.Event{ID: "event", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: map[string]any{"dueDate": futureDue, "note": "renewal decision"}}}
 			status, _ := svc.handleInvokeAction(appCtx, event)
 			require.NotEqual(t, events.EventStatusSuccess, status)
 			assert.Equal(t, pr.State, repo.savedPr.State)
@@ -595,7 +595,7 @@ func TestSupplierRenewalOptionalDueDate(t *testing.T) {
 			creator.On("GetAdapter", pr.SupplierSymbol.String).Return(&lms.LmsAdapterManual{}, nil)
 			svc := CreatePatronRequestActionService(repo, new(IllRepoMock), new(MockEventBus), sender, creator, nil, nil, nil)
 			action := LenderActionAcceptRenewal
-			event := events.Event{ID: "event", PatronRequestID: pr.ID, EventData: events.EventData{
+			event := events.Event{ID: "event", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{
 				CommonEventData: events.CommonEventData{Action: &action}, CustomData: tc.params,
 			}}
 			status, _ := svc.handleInvokeAction(appCtx, event)
@@ -664,7 +664,7 @@ func TestSupplierOverdueUsesConfiguredStateAndRechecksDueDate(t *testing.T) {
 				}
 			}
 			action := LenderActionOverdue
-			event := events.Event{ID: "event", PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
+			event := events.Event{ID: "event", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
 			status, result := svc.handleInvokeAction(appCtx, event)
 			require.Equal(t, tc.want, status, "%+v", result)
 			if tc.want == events.EventStatusSuccess {
@@ -695,7 +695,7 @@ func TestRequesterHelpersRepeatAllItemsWithoutChangingLoanState(t *testing.T) {
 		creator.On("GetAdapter", "ISIL:REQ").Return(adapter, nil)
 		svc := CreatePatronRequestActionService(repo, nil, new(MockEventBus), new(MockIso18626Handler), creator, nil, nil, nil)
 		action := BorrowerActionCheckOut
-		event := events.Event{ID: "helper", PatronRequestID: "loan", EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
+		event := events.Event{ID: "helper", PatronRequestID: pgtype.Text{String: "loan", Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}}
 		status, _ := svc.handleInvokeAction(appCtx, event)
 		require.Equal(t, events.EventStatusError, status)
 		status, _ = svc.handleInvokeAction(appCtx, event)

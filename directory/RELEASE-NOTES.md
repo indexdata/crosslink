@@ -22,6 +22,19 @@
   off locally. Apply migration `025_inheritance_off_values` first; its down migration
   converts them back to null. Deploy the updated broker, which treats both values as
   unset, together with Directory.
+- Entry closures are inherited: merged entry reads list the entry's own closures
+  together with those of its parent institution and consortium, sorted by
+  `startDate`; each closure's `entry` names the entry that stores it. An entry
+  cannot decline an inherited closure. `resolve-inherit=false` and the `/closures`
+  endpoints return stored closures only, and entry reads now sort stored closures
+  by `startDate` instead of by ID. The broker's supplier closure check therefore
+  honours consortium and institution closures once its peer cache refreshes.
+  The new `x-inherit-lists` annotation (`hide`, the default, or `merge`) selects
+  how an inherited array combines with its ancestors' arrays. Entry reads return
+  every stored and inherited closure, including past ones. Inherited closures
+  carry no time zone: the broker applies them in each supplier's own `timeZone`
+  (which is not inherited), or its local time zone when that is unset. Migration
+  `029_closures_entry_index` indexes closures by entry.
 - The migration export no longer copies the tenant's NCIP and ILL settings onto
   branches; branches inherit them. Branch records exported by earlier versions keep
   overriding inherited values until they are re-imported or cleared with PATCH `null`.

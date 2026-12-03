@@ -12,6 +12,7 @@ import (
 	"github.com/indexdata/crosslink/broker/lms"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -320,7 +321,7 @@ func TestManualNotificationRetryUsesStateModelParams(t *testing.T) {
 			mapping, err := svc.actionMappingService.GetActionMapping(pr.IllRequest)
 			require.NoError(t, err)
 			action := BorrowerActionSendNotification // The action name is shared by both sides.
-			event := events.Event{ID: "notification", PatronRequestID: pr.ID, EventData: events.EventData{
+			event := events.Event{ID: "notification", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{
 				CommonEventData: events.CommonEventData{Action: &action},
 				CustomData:      map[string]any{"staticActionParams": mapping.GetAutoActionsForState(pr)[0].Params},
 			}}

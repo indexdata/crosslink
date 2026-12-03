@@ -110,10 +110,6 @@ func (a *ApiHandler) GetEvents(w http.ResponseWriter, r *http.Request, params oa
 	ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{
 		Other: logParams,
 	})
-	if params.IllTransactionId != nil && events.IsSyntheticID(*params.IllTransactionId) {
-		AddBadRequestError(ctx, w, errors.New("synthetic IDs are not allowed for event lookup"))
-		return
-	}
 	tran, err := a.getIllTranFromParams(ctx, w, r, params.RequesterSymbol,
 		params.RequesterReqId, params.IllTransactionId)
 	if err != nil {
@@ -135,11 +131,6 @@ func (a *ApiHandler) GetIllTransactionsIdEvents(w http.ResponseWriter, r *http.R
 	ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{
 		Other: map[string]string{"method": "GetIllTransactionsIdEvents", "id": id},
 	})
-	if events.IsSyntheticID(id) {
-		AddBadRequestError(ctx, w, errors.New("synthetic IDs are not allowed for event lookup"))
-		return
-	}
-
 	tran, err := a.getIllTranFromParams(ctx, w, r, params.RequesterSymbol, nil, &id)
 	if err != nil {
 		return
@@ -164,7 +155,7 @@ func (a *ApiHandler) illTransactionEventsResponse(ctx common.ExtendedContext, id
 	}
 	resp.About.Count = fullCount
 	for _, event := range eventList {
-		resp.Items = append(resp.Items, ToApiEvent(event, event.IllTransactionID, nil))
+		resp.Items = append(resp.Items, ToApiEvent(event, event.IllTransactionID, pgtype.Text{}))
 	}
 	return resp, nil
 }
@@ -246,10 +237,6 @@ func (a *ApiHandler) DeleteIllTransactionsId(w http.ResponseWriter, r *http.Requ
 	ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{
 		Other: map[string]string{"method": "DeleteIllTransactionsId", "id": id},
 	})
-	if id == events.DEFAULT_ILL_TRANSACTION_ID {
-		AddBadRequestError(ctx, w, errors.New("synthetic IDs cannot be deleted"))
-		return
-	}
 	trans, err := a.illRepo.GetIllTransactionById(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -610,16 +597,23 @@ func (a *ApiHandler) GetLocatedSuppliers(w http.ResponseWriter, r *http.Request,
 	WriteJsonResponse(w, resp)
 }
 
-func ToApiEvent(event events.Event, illId string, prId *string) oapi.Event {
+// ToApiEvent maps an event with the parent IDs visible to the caller.
+func ToApiEvent(event events.Event, illID, prID pgtype.Text) oapi.Event {
+	if illID.String == events.LegacyIllTransactionParentID {
+		illID = pgtype.Text{}
+	}
+	if prID.String == events.LegacyPatronRequestParentID {
+		prID = pgtype.Text{}
+	}
 	api := oapi.Event{
 		Id:               event.ID,
 		Timestamp:        event.Timestamp.Time,
-		IllTransactionID: illId,
+		IllTransactionID: illID.String,
 		EventType:        string(event.EventType),
 		EventName:        string(event.EventName),
 		EventStatus:      string(event.EventStatus),
 		ParentID:         toString(event.ParentID),
-		PatronRequestID:  prId,
+		PatronRequestID:  toString(prID),
 	}
 	api.EventData = &event.EventData
 	api.ResultData = &event.ResultData

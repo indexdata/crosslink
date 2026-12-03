@@ -89,8 +89,8 @@ func TestDeletePatronRequestCascadesOwnedRows(t *testing.T) {
 	assert.NoError(t, err)
 	_, err = eventRepo.SaveEvent(appCtx, events.SaveEventParams{
 		ID: eventID, Timestamp: pgtype.Timestamp{Time: time.Now(), Valid: true},
-		IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID, PatronRequestID: prID,
-		EventType: events.EventTypeTask, EventName: events.EventNameInvokeAction,
+		PatronRequestID: pgtype.Text{String: prID, Valid: true},
+		EventType:       events.EventTypeTask, EventName: events.EventNameInvokeAction,
 		EventStatus: events.EventStatusSuccess, LastSignal: string(events.SignalTaskComplete),
 	})
 	assert.NoError(t, err)
@@ -102,11 +102,6 @@ func TestDeletePatronRequestCascadesOwnedRows(t *testing.T) {
 	assert.ErrorIs(t, err, pgx.ErrNoRows)
 	_, err = eventRepo.GetEvent(appCtx, eventID)
 	assert.ErrorIs(t, err, pgx.ErrNoRows)
-}
-
-func TestSyntheticPatronRequestCannotBeDeleted(t *testing.T) {
-	err := prRepo.DeletePatronRequest(appCtx, events.DEFAULT_PATRON_REQUEST_ID)
-	assert.Error(t, err)
 }
 
 func TestDeleteItemById(t *testing.T) {

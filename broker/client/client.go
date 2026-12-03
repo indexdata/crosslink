@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -463,20 +464,32 @@ func (c *Iso18626Client) HandleIllMessage(ctx common.ExtendedContext, peer *ill_
 	if strings.EqualFold(peer.Vendor, string(dirapi.CrossLink)) {
 		return c.prMessageHandler.HandleMessage(ctx, msg, peer)
 	}
-	return c.SendHttpPost(peer, msg)
+	return c.sendHttpPost(ctx, peer, msg)
 }
 
 func (c *Iso18626Client) SendHttpPost(peer *ill_db.Peer, msg *iso18626.ISO18626Message) (*iso18626.ISO18626Message, error) {
+	return c.sendHttpPost(context.Background(), peer, msg)
+}
+
+func (c *Iso18626Client) sendHttpPost(ctx context.Context, peer *ill_db.Peer, msg *iso18626.ISO18626Message) (*iso18626.ISO18626Message, error) {
 	httpClient := httpclient.NewClient().
 		WithMaxSize(int64(c.maxMsgSize)).
 		WithHeaders("User-Agent", vcs.GetSignature())
 	for k, v := range peer.HttpHeaders {
 		httpClient.WithHeaders(k, v)
 	}
-	time.Sleep(c.sendDelay)
+	if c.sendDelay > 0 {
+		timer := time.NewTimer(c.sendDelay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
 	iso18626Shim := getPeerShim(peer)
 	var resmsg iso18626.ISO18626Message
-	err := httpClient.RequestResponse(c.client, http.MethodPost,
+	err := httpClient.RequestResponseContext(ctx, c.client, http.MethodPost,
 		[]string{httpclient.ContentTypeApplicationXml, httpclient.ContentTypeTextXml},
 		peer.Url, msg, &resmsg, func(v any) ([]byte, error) {
 			if isoM, ok := v.(*iso18626.ISO18626Message); ok {
@@ -527,7 +540,7 @@ func (c *Iso18626Client) readTransactionContext(ctx common.ExtendedContext, even
 	transCtx := transactionContext{
 		event: event,
 	}
-	illTrans, err := c.illRepo.GetIllTransactionById(ctx, event.IllTransactionID)
+	illTrans, err := c.illRepo.GetIllTransactionById(ctx, event.IllTransactionID.String)
 	if err != nil {
 		return transCtx, fmt.Errorf("%s: %w", FailedToReadTransaction, err)
 	}
@@ -728,7 +741,7 @@ func (c *Iso18626Client) sendAndUpdateStatus(ctx common.ExtendedContext, trCtx t
 		}
 	}
 
-	err := c.updateSupplierStatus(ctx, trCtx.event.IllTransactionID, string(message.SupplyingAgencyMessage.StatusInfo.Status))
+	err := c.updateSupplierStatus(ctx, trCtx.event.IllTransactionID.String, string(message.SupplyingAgencyMessage.StatusInfo.Status))
 	if err != nil {
 		return events.LogErrorAndReturnExistingResult(ctx, FailedToUpdateSupplierStatus, err, resData)
 	}
@@ -874,7 +887,7 @@ func blockUnfilled(trCtx transactionContext) bool {
 // checkAvailabilityAttempt returns a terminal result only for stale or invalid
 // tagged tasks. Recheck immediately before delivery after loading message context.
 func (c *Iso18626Client) checkAvailabilityAttempt(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
-	current, err := ill_db.CheckAvailabilityCurrent(ctx, c.illRepo, event.IllTransactionID, event.EventData.CustomData)
+	current, err := ill_db.CheckAvailabilityCurrent(ctx, c.illRepo, event.IllTransactionID.String, event.EventData.CustomData)
 	if err != nil {
 		return events.LogErrorAndReturnResult(ctx, "failed to validate availability attempt", err)
 	}

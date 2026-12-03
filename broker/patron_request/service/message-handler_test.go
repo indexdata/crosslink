@@ -136,8 +136,8 @@ func TestHandleMessageRequestCreatesTaskBeforeAutoActions(t *testing.T) {
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:REQ1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -182,8 +182,8 @@ func TestHandleMessageSupplyingAgencyCreatesTaskBeforeAutoActions(t *testing.T) 
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:SUP1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -225,8 +225,8 @@ func TestHandleMessageRequestingAgencyCreatesTaskBeforeAutoActions(t *testing.T)
 	assert.Equal(t, 1, mockAutoActionRunner.callCount)
 	assert.Equal(t, "iso18626@ISIL:REQ1", mockAutoActionRunner.lastUser)
 	assert.Len(t, mockEventBus.createdTaskIDs, 1)
-	if assert.NotNil(t, mockAutoActionRunner.lastParentEventID) {
-		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentEventID)
+	if assert.NotNil(t, mockAutoActionRunner.lastParentID) {
+		assert.Equal(t, mockEventBus.createdTaskIDs[0], *mockAutoActionRunner.lastParentID)
 	}
 }
 
@@ -1143,18 +1143,18 @@ func (r *MockIllRepo) GetCachedPeersBySymbols(ctx common.ExtendedContext, symbol
 }
 
 type MockAutoActionRunner struct {
-	err               error
-	callCount         int
-	lastPr            pr_db.PatronRequest
-	lastParentEventID *string
-	lastUser          string
-	onRun             func(pr_db.PatronRequest)
+	err          error
+	callCount    int
+	lastPr       pr_db.PatronRequest
+	lastParentID *string
+	lastUser     string
+	onRun        func(pr_db.PatronRequest)
 }
 
 func (m *MockAutoActionRunner) RunAutoActionsOnStateEntry(ctx common.ExtendedContext, pr pr_db.PatronRequest, parentEventID *string, user string) error {
 	m.callCount++
 	m.lastPr = pr
-	m.lastParentEventID = parentEventID
+	m.lastParentID = parentEventID
 	m.lastUser = user
 	if m.onRun != nil {
 		m.onRun(pr)

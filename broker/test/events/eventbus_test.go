@@ -300,28 +300,61 @@ func TestBroadcastTaskLifecycleHandlersDoNotDuplicateCoreHandlers(t *testing.T) 
 	assert.NoError(t, err, "event should exist")
 }
 
-func TestCreateTask(t *testing.T) {
-	var requestReceived []events.Event
-	eventBus.HandleEventCreated(events.EventNameRequestReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		requestReceived = append(requestReceived, event)
-	})
-	illId := apptest.GetIllTransId(t, illRepo)
-
-	_, err := eventBus.CreateTask(illId, events.EventNameRequestReceived, events.EventData{}, events.EventDomainIllTransaction, nil, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be created without errors: %s", err)
-	}
-
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(requestReceived) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
-
-	if requestReceived[0].IllTransactionID != illId {
-		t.Errorf("Ill transaction id does not match, expected %s, got %s", illId, requestReceived[0].IllTransactionID)
+func requireReceivedEvent(t *testing.T, eventsReceived <-chan events.Event) events.Event {
+	t.Helper()
+	select {
+	case event := <-eventsReceived:
+		return event
+	case <-time.After(5 * time.Second):
+		t.Fatal("expected to receive an event")
+		return events.Event{}
 	}
 }
+
+func TestCreateTask(t *testing.T) {
+	illID := apptest.GetIllTransId(t, illRepo)
+	received := make(chan events.Event, 1)
+	eventBus.HandleEventCreated(events.EventNameRequestReceived, events.HandlerRoleConsumer, func(_ common.ExtendedContext, event events.Event) {
+		if event.IllTransactionID.Valid && event.IllTransactionID.String == illID {
+			received <- event
+		}
+	})
+
+	_, err := eventBus.CreateTask(illID, events.EventNameRequestReceived, events.EventData{}, events.EventDomainIllTransaction, nil, events.SignalConsumers)
+	require.NoError(t, err)
+	assert.Equal(t, pgtype.Text{String: illID, Valid: true}, requireReceivedEvent(t, received).IllTransactionID)
+}
+
+func TestEventBusPersistsParentsByDomain(t *testing.T) {
+	ctx := common.CreateExtCtxWithArgs(context.Background(), nil)
+	illID := apptest.GetIllTransId(t, illRepo)
+	prID := uuid.NewString()
+	createPatronRequestForEventTest(t, prID)
+
+	for _, tc := range []struct {
+		domain  events.EventDomain
+		id      string
+		ill, pr pgtype.Text
+	}{
+		{events.EventDomainIllTransaction, illID, pgtype.Text{String: illID, Valid: true}, pgtype.Text{}},
+		{events.EventDomainPatronRequest, prID, pgtype.Text{}, pgtype.Text{String: prID, Valid: true}},
+		{events.EventDomainScheduler, "", pgtype.Text{}, pgtype.Text{}},
+	} {
+		t.Run(string(tc.domain), func(t *testing.T) {
+			taskID, err := eventBus.CreateTask(tc.id, events.EventNameLmsSupplierMessage, events.EventData{}, tc.domain, nil, events.SignalObservers)
+			require.NoError(t, err)
+			noticeID, err := eventBus.CreateNotice(tc.id, events.EventNameLmsSupplierMessage, events.EventData{}, events.EventStatusSuccess, tc.domain, events.SignalObservers)
+			require.NoError(t, err)
+			for _, id := range []string{taskID, noticeID} {
+				event, err := eventRepo.GetEvent(ctx, id)
+				require.NoError(t, err)
+				require.Equal(t, tc.ill, event.IllTransactionID)
+				require.Equal(t, tc.pr, event.PatronRequestID)
+			}
+		})
+	}
+}
+
 func TestTransactionRollback(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	eventId := uuid.New().String()
@@ -329,20 +362,19 @@ func TestTransactionRollback(t *testing.T) {
 	err := eventRepo.WithTxFunc(appCtx, func(eventRepo events.EventRepo) error {
 		_, err := eventRepo.SaveEvent(appCtx, events.SaveEventParams{
 			ID:               eventId,
-			IllTransactionID: illId,
+			IllTransactionID: pgtype.Text{String: illId, Valid: true},
 			Timestamp:        apptest.GetNow(),
 			EventType:        events.EventTypeTask,
 			EventName:        events.EventNameMessageRequester,
 			EventStatus:      events.EventStatusNew,
 			EventData:        events.EventData{},
-			PatronRequestID:  events.DEFAULT_PATRON_REQUEST_ID,
 		})
 		if err != nil {
 			t.Error("Should not be error")
 		}
 		_, err = eventRepo.SaveEvent(appCtx, events.SaveEventParams{
 			ID:               uuid.New().String(),
-			IllTransactionID: uuid.New().String(),
+			IllTransactionID: pgtype.Text{String: uuid.New().String(), Valid: true},
 			Timestamp:        apptest.GetNow(),
 			EventType:        events.EventTypeTask,
 			EventName:        events.EventNameMessageRequester,
@@ -372,21 +404,20 @@ func TestGetBatchActionEvents(t *testing.T) {
 	type eventFixture struct {
 		taskID          string
 		eventName       events.EventName
-		patronRequestID string
+		patronRequestID pgtype.Text
 	}
 	fixtures := []eventFixture{
-		{taskID, events.EventNameInvokeBatchAction, events.DEFAULT_PATRON_REQUEST_ID},
-		{otherTaskID, events.EventNameInvokeBatchAction, events.DEFAULT_PATRON_REQUEST_ID},
-		{taskID, events.EventNameInvokeBatchAction, events.DEFAULT_PATRON_REQUEST_ID},
-		{taskID, events.EventNameInvokeBackgroundAction, patronRequestID},
-		{taskID, events.EventNameInvokeAction, otherPatronRequestID},
+		{taskID, events.EventNameInvokeBatchAction, pgtype.Text{}},
+		{otherTaskID, events.EventNameInvokeBatchAction, pgtype.Text{}},
+		{taskID, events.EventNameInvokeBatchAction, pgtype.Text{}},
+		{taskID, events.EventNameInvokeBackgroundAction, pgtype.Text{String: patronRequestID, Valid: true}},
+		{taskID, events.EventNameInvokeAction, pgtype.Text{String: otherPatronRequestID, Valid: true}},
 	}
 	for i, fixture := range fixtures {
 		_, err := eventRepo.SaveEvent(ctx, events.SaveEventParams{
-			ID: uuid.NewString(), IllTransactionID: events.DEFAULT_ILL_TRANSACTION_ID,
-			PatronRequestID: fixture.patronRequestID,
-			Timestamp:       pgtype.Timestamp{Time: now.Add(time.Duration(i) * time.Second), Valid: true},
-			EventType:       events.EventTypeTask, EventName: fixture.eventName,
+			ID: uuid.NewString(), PatronRequestID: fixture.patronRequestID,
+			Timestamp: pgtype.Timestamp{Time: now.Add(time.Duration(i) * time.Second), Valid: true},
+			EventType: events.EventTypeTask, EventName: fixture.eventName,
 			EventStatus: events.EventStatusSuccess,
 			EventData: events.EventData{CommonEventData: events.CommonEventData{
 				BatchActionData: &events.BatchActionData{TaskId: fixture.taskID},
@@ -403,108 +434,64 @@ func TestGetBatchActionEvents(t *testing.T) {
 			assert.Equal(t, taskID, event.EventData.BatchActionData.TaskId)
 		}
 		assert.Equal(t, events.EventNameInvokeBackgroundAction, eventList[0].EventName)
-		assert.Equal(t, patronRequestID, eventList[0].PatronRequestID)
+		assert.Equal(t, patronRequestID, eventList[0].PatronRequestID.String)
 	}
 }
 
 func TestCreateNotice(t *testing.T) {
-	var eventReceived []events.Event
-	eventBus.HandleEventCreated(events.EventNameSupplierMsgReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		eventReceived = append(eventReceived, event)
+	illID := apptest.GetIllTransId(t, illRepo)
+	received := make(chan events.Event, 1)
+	eventBus.HandleEventCreated(events.EventNameSupplierMsgReceived, events.HandlerRoleConsumer, func(_ common.ExtendedContext, event events.Event) {
+		if event.IllTransactionID.Valid && event.IllTransactionID.String == illID {
+			received <- event
+		}
 	})
 
-	illId := apptest.GetIllTransId(t, illRepo)
-
-	_, err := eventBus.CreateNotice(illId, events.EventNameSupplierMsgReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be created without errors: %s", err)
-	}
-
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(eventReceived) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
-
-	if eventReceived[0].IllTransactionID != illId {
-		t.Errorf("Ill transaction id does not match, expected %s, got %s", illId, eventReceived[0].IllTransactionID)
-	}
-
-	if eventReceived[0].EventStatus != events.EventStatusSuccess {
-		t.Errorf("Event status does not match, expected %s, got %s", events.EventStatusSuccess, eventReceived[0].EventStatus)
-	}
+	_, err := eventBus.CreateNotice(illID, events.EventNameSupplierMsgReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers)
+	require.NoError(t, err)
+	event := requireReceivedEvent(t, received)
+	assert.Equal(t, pgtype.Text{String: illID, Valid: true}, event.IllTransactionID)
+	assert.Equal(t, events.EventStatusSuccess, event.EventStatus)
 }
 
 func TestBeginAndCompleteTask(t *testing.T) {
-	var eventsReceived []events.Event
-	var eventsStarted []events.Event
-	var eventsCompleted []events.Event
-	eventBus.HandleEventCreated(events.EventNameRequestReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		eventsReceived = append(eventsReceived, event)
-	})
-	eventBus.HandleTaskStarted(events.EventNameRequestReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		eventsStarted = append(eventsStarted, event)
-	})
-	eventBus.HandleTaskCompleted(events.EventNameRequestReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		eventsCompleted = append(eventsCompleted, event)
-	})
+	illID := apptest.GetIllTransId(t, illRepo)
+	received := make(chan events.Event, 1)
+	started := make(chan events.Event, 1)
+	completed := make(chan events.Event, 1)
+	capture := func(sink chan<- events.Event) func(common.ExtendedContext, events.Event) {
+		return func(_ common.ExtendedContext, event events.Event) {
+			if event.IllTransactionID.Valid && event.IllTransactionID.String == illID {
+				sink <- event
+			}
+		}
+	}
+	eventBus.HandleEventCreated(events.EventNameRequestReceived, events.HandlerRoleConsumer, capture(received))
+	eventBus.HandleTaskStarted(events.EventNameRequestReceived, events.HandlerRoleConsumer, capture(started))
+	eventBus.HandleTaskCompleted(events.EventNameRequestReceived, events.HandlerRoleConsumer, capture(completed))
 
-	illId := apptest.GetIllTransId(t, illRepo)
+	eventID, err := eventBus.CreateTask(illID, events.EventNameRequestReceived, events.EventData{}, events.EventDomainIllTransaction, nil, events.SignalConsumers)
+	require.NoError(t, err)
+	event := requireReceivedEvent(t, received)
+	assert.Equal(t, pgtype.Text{String: illID, Valid: true}, event.IllTransactionID)
+	assert.Equal(t, eventID, event.ID)
 
-	_, err := eventBus.CreateTask(illId, events.EventNameRequestReceived, events.EventData{}, events.EventDomainIllTransaction, nil, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be created without errors: %s", err)
-	}
+	event, err = eventRepo.GetEvent(common.CreateExtCtxWithArgs(context.Background(), nil), eventID)
+	require.NoError(t, err)
+	assert.Equal(t, events.EventTypeTask, event.EventType)
+	assert.Equal(t, events.EventStatusNew, event.EventStatus)
 
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(eventsReceived) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
+	_, err = eventBus.BeginTask(eventID, events.SignalConsumers)
+	require.NoError(t, err)
+	event = requireReceivedEvent(t, started)
+	assert.Equal(t, eventID, event.ID)
+	assert.Equal(t, events.EventStatusProcessing, event.EventStatus)
 
-	if eventsReceived[0].IllTransactionID != illId {
-		t.Errorf("Ill transaction id does not match, expected %s, got %s", illId, eventsReceived[0].IllTransactionID)
-	}
-
-	eventId := eventsReceived[0].ID
-
-	event, err := eventRepo.GetEvent(common.CreateExtCtxWithArgs(context.Background(), nil), eventId)
-	assert.NoError(t, err, "Should not be error getting event")
-	assert.Equal(t, events.EventTypeTask, event.EventType, "Event type should be TASK")
-	assert.Equal(t, events.EventStatusNew, event.EventStatus, "Event status should be NEW")
-
-	_, err = eventBus.BeginTask(eventId, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be started: %s", err)
-	}
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(eventsStarted) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
-	if eventsStarted[0].ID != eventId {
-		t.Errorf("Event id does not match, expected %s, got %s", eventId, eventsStarted[0].ID)
-	}
-	if eventsStarted[0].EventStatus != events.EventStatusProcessing {
-		t.Errorf("Event status does not match, expected %s, got %s", eventId, eventsStarted[0].EventStatus)
-	}
-
-	result := events.EventResult{}
-	_, err = eventBus.CompleteTask(eventId, &result, events.EventStatusSuccess, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be started: %s", err)
-	}
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(eventsCompleted) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
-	if eventsCompleted[0].ID != eventId {
-		t.Errorf("Event id does not match, expected %s, got %s", eventId, eventsCompleted[0].ID)
-	}
-	if eventsCompleted[0].EventStatus != events.EventStatusSuccess {
-		t.Errorf("Event status does not match, expected %s, got %s", events.EventStatusSuccess, eventsCompleted[0].EventStatus)
-	}
+	_, err = eventBus.CompleteTask(eventID, &events.EventResult{}, events.EventStatusSuccess, events.SignalConsumers)
+	require.NoError(t, err)
+	event = requireReceivedEvent(t, completed)
+	assert.Equal(t, eventID, event.ID)
+	assert.Equal(t, events.EventStatusSuccess, event.EventStatus)
 }
 
 func TestProcessExclusiveTaskFailsWhenOlderIncompleteTaskExists(t *testing.T) {
@@ -552,6 +539,53 @@ func TestProcessExclusiveTaskAllowsOlderAncestorTask(t *testing.T) {
 
 	_, err = eventBus.CompleteTask(parentID, &events.EventResult{}, events.EventStatusSuccess, events.SignalConsumers)
 	assert.NoError(t, err)
+}
+
+func TestProcessExclusiveTaskPersistsResultAfterCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		cancelBeforeBegin bool
+	}{
+		{name: "after creation before begin", cancelBeforeBegin: true},
+		{name: "during action"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prID := uuid.NewString()
+			createPatronRequestForEventTest(t, prID)
+			eventID, err := eventBus.CreateTask(prID, events.EventNameInvokeAction, events.EventData{}, events.EventDomainPatronRequest, nil, events.SignalInline)
+			require.NoError(t, err)
+
+			requestCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelBeforeBegin {
+				cancel()
+			}
+			ctx := common.CreateExtCtxWithArgs(requestCtx, nil)
+			handlerCalled := false
+			_, processErr := eventBus.ProcessExclusiveTask(ctx, events.Event{ID: eventID}, events.SignalConsumers, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+				handlerCalled = true
+				assert.Equal(t, events.EventStatusProcessing, event.EventStatus)
+				cancel()
+				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+				return events.EventStatusSuccess, &events.EventResult{Note: "action completed"}
+			})
+
+			stored, err := eventRepo.GetEvent(common.CreateExtCtxWithArgs(t.Context(), nil), eventID)
+			require.NoError(t, err)
+			if tc.cancelBeforeBegin {
+				assert.ErrorIs(t, processErr, context.Canceled)
+				assert.False(t, handlerCalled)
+				assert.Equal(t, events.EventStatusError, stored.EventStatus)
+				require.NotNil(t, stored.ResultData.EventError)
+				assert.Equal(t, context.Canceled.Error(), stored.ResultData.EventError.Cause)
+			} else {
+				assert.NoError(t, processErr)
+				assert.True(t, handlerCalled)
+				assert.Equal(t, events.EventStatusSuccess, stored.EventStatus)
+				assert.Equal(t, "action completed", stored.ResultData.Note)
+			}
+		})
+	}
 }
 
 func createPatronRequestForEventTest(t *testing.T, prID string) {
@@ -623,42 +657,31 @@ func TestFailedToConnect(t *testing.T) {
 }
 
 func TestReconnectListener(t *testing.T) {
-	// Force App to reconnect to postgres LISTENER
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		conn, err := pgx.Connect(context.Background(), app.ConnectionString)
-		if err != nil {
-			t.Errorf("reconnect test unable to connect to database: %s", err)
-		}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, app.ConnectionString)
+	require.NoError(t, err)
+	defer conn.Close(context.Background())
 
-		_, err = conn.Exec(context.Background(), "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'idle' AND query LIKE 'LISTEN%'")
-		if err != nil {
-			t.Errorf("reconnect test unable to kill listen command: %s", err)
-		}
-	}()
-	wg.Wait()
-	// Wait for reconnect
-	time.Sleep(2000 * time.Millisecond)
+	const listener = "FROM pg_stat_activity WHERE state = 'idle' AND query = 'LISTEN crosslink_channel'"
+	_, err = conn.Exec(ctx, "SELECT pg_terminate_backend(pid) "+listener)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var active bool
+		err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 "+listener+")").Scan(&active)
+		return err == nil && active
+	}, 4*time.Second, 20*time.Millisecond)
 
-	var eventReceived []events.Event
-	eventBus.HandleEventCreated(events.EventNameSupplierMsgReceived, events.HandlerRoleConsumer, func(ctx common.ExtendedContext, event events.Event) {
-		eventReceived = append(eventReceived, event)
+	illID := apptest.GetIllTransId(t, illRepo)
+	received := make(chan events.Event, 1)
+	eventBus.HandleEventCreated(events.EventNameSupplierMsgReceived, events.HandlerRoleConsumer, func(_ common.ExtendedContext, event events.Event) {
+		if event.IllTransactionID.Valid && event.IllTransactionID.String == illID {
+			received <- event
+		}
 	})
-
-	illId := apptest.GetIllTransId(t, illRepo)
-
-	_, err := eventBus.CreateNotice(illId, events.EventNameSupplierMsgReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers)
-	if err != nil {
-		t.Errorf("Task should be created without errors: %s", err)
-	}
-
-	if !test.WaitForPredicateToBeTrue(func() bool {
-		return len(eventReceived) == 1
-	}) {
-		t.Error("Expected to have request event received")
-	}
+	_, err = eventBus.CreateNotice(illID, events.EventNameSupplierMsgReceived, events.EventData{}, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers)
+	require.NoError(t, err)
+	assert.Equal(t, pgtype.Text{String: illID, Valid: true}, requireReceivedEvent(t, received).IllTransactionID)
 }
 
 func TestCreateTaskPreservesPostgresInsertErrorAndRollsBack(t *testing.T) {

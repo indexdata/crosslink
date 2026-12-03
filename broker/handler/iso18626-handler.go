@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/events"
 	"github.com/indexdata/crosslink/broker/ill_db"
+	"github.com/indexdata/crosslink/httpclient"
 	"github.com/indexdata/crosslink/iso18626"
 	"github.com/indexdata/go-utils/utils"
 	"github.com/jackc/pgerrcode"
@@ -116,7 +118,9 @@ func CreateIso18626Handler(eventBus events.EventBus, eventRepo events.EventRepo,
 
 func Iso18626PostHandler(repo ill_db.IllRepo, eventBus events.EventBus, dirAdapter adapter.DirectoryLookupAdapter, maxMsgSize int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := common.CreateExtCtxWithArgs(r.Context(), &common.LoggerArgs{RequestId: uuid.NewString(), Component: HANDLER_COMP})
+		requestCtx, cancel := context.WithTimeout(r.Context(), messageConfirmationTimeout)
+		defer cancel()
+		ctx := common.CreateExtCtxWithArgs(requestCtx, &common.LoggerArgs{RequestId: uuid.NewString(), Component: HANDLER_COMP})
 		if r.Method != http.MethodPost {
 			ctx.Logger().Error("method not allowed", "method", r.Method, "url", r.URL)
 			http.Error(w, "only POST allowed", http.StatusMethodNotAllowed)
@@ -417,8 +421,13 @@ func handleRequest(ctx common.ExtendedContext, illMessage *iso18626.ISO18626Mess
 			events.MUST_LOCATE:        mustLocate,
 		},
 	}
-	event := events.EventNameRequestReceived
-	if _, err = createNotice(ctx, eventBus, id, event, eventData, events.EventStatusSuccess); err != nil {
+	// The transaction has committed. Give its workflow notice time to publish
+	// even if the requester disconnects.
+	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	args := ctx.LoggerArgs()
+	noticeCtx := common.CreateExtCtxWithArgs(publishCtx, &args)
+	if _, err = createNotice(noticeCtx, eventBus, id, events.EventNameRequestReceived, eventData, events.EventStatusSuccess); err != nil {
 		http.Error(w, PublicFailedToProcessReqMsg, http.StatusInternalServerError)
 		return resultMap
 	}
@@ -674,10 +683,7 @@ func handleRequestingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.Re
 			},
 		},
 	}
-	_, err := eventBus.CreateNotice(illTransId, events.EventNameRequesterMsgReceived, eventData, events.EventStatusProblem, events.EventDomainIllTransaction, events.SignalConsumers)
-	if err != nil {
-		ctx.Logger().Error(InternalFailedToCreateNotice, "error", err, "transactionId", illTransId)
-	}
+	_, _ = createNotice(ctx, eventBus, illTransId, events.EventNameRequesterMsgReceived, eventData, events.EventStatusProblem)
 }
 
 func (h *Iso18626Handler) HandleSupplyingAgencyMessage(ctx common.ExtendedContext, illMessage *iso18626.ISO18626Message, w http.ResponseWriter) {
@@ -931,14 +937,12 @@ func handleSupplyingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.Res
 			},
 		},
 	}
-	_, err := eventBus.CreateNotice(illTransId, events.EventNameSupplierMsgReceived, eventData, events.EventStatusProblem, events.EventDomainIllTransaction, events.SignalConsumers)
-	if err != nil {
-		ctx.Logger().Error(InternalFailedToCreateNotice, "error", err, "transactionId", illTransId)
-	}
+	_, _ = createNotice(ctx, eventBus, illTransId, events.EventNameSupplierMsgReceived, eventData, events.EventStatusProblem)
 }
 
 func createNotice(ctx common.ExtendedContext, eventBus events.EventBus, illTransId string, eventName events.EventName, eventData events.EventData, eventStatus events.EventStatus) (string, error) {
-	id, err := eventBus.CreateNotice(illTransId, eventName, eventData, eventStatus, events.EventDomainIllTransaction, events.SignalConsumers)
+	bus := events.WithContext(eventBus, ctx)
+	id, err := bus.CreateNotice(illTransId, eventName, eventData, eventStatus, events.EventDomainIllTransaction, events.SignalConsumers)
 	if err != nil {
 		ctx.Logger().Error(InternalFailedToCreateNotice, "error", err, "transactionId", illTransId)
 		return "", err
@@ -975,7 +979,7 @@ func (h *Iso18626Handler) ConfirmRequesterMsg(ctx common.ExtendedContext, event 
 }
 
 func handleConfirmReqMsgMissingAncestor(ctx common.ExtendedContext, event events.Event, cause error) (events.EventStatus, *events.EventResult) {
-	ctx.Logger().Warn(InternalFailedToConfirmRequesterMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID)
+	ctx.Logger().Warn(InternalFailedToConfirmRequesterMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 	status := events.EventStatusError
 	resData := events.EventResult{}
 	resData.EventError = &events.EventError{
@@ -987,18 +991,11 @@ func handleConfirmReqMsgMissingAncestor(ctx common.ExtendedContext, event events
 
 func (h *Iso18626Handler) ConfirmSupplierMsg(ctx common.ExtendedContext, event events.Event) {
 	ctx = ctx.WithArgs(ctx.LoggerArgs().WithComponent(HANDLER_COMP))
-	parent := h.eventBus.FindAncestor(&event, events.EventNameMessageRequester)
-	if parent == nil {
-		// message was not forwarded
-		parent = &event
-		parent.ResultData = events.EventResult{}
-		parent.ResultData.IncomingMessage = suppMsgOkConfirmation()
-	}
-	supRequestEvent := h.eventBus.FindAncestor(parent, events.EventNameSupplierMsgReceived)
-	if supRequestEvent == nil {
+	supRequestEvent, result, err := h.supplierConfirmationSource(ctx, event)
+	if err != nil {
 		// all instances will try to process the event on lookup failure
 		_, _ = h.eventBus.ProcessTask(ctx, event, events.SignalConsumers, func(ec common.ExtendedContext, e events.Event) (events.EventStatus, *events.EventResult) {
-			return handleConfirmSuppMsgMissingAncestor(ec, e, fmt.Errorf("ancestor event %s missing", events.EventNameSupplierMsgReceived))
+			return handleConfirmSuppMsgMissingAncestor(ec, e, err)
 		})
 		return
 	}
@@ -1007,8 +1004,32 @@ func (h *Iso18626Handler) ConfirmSupplierMsg(ctx common.ExtendedContext, event e
 	}
 	// instance has the event, process it
 	_, _ = h.eventBus.ProcessTask(ctx, event, events.SignalConsumers, func(ec common.ExtendedContext, e events.Event) (events.EventStatus, *events.EventResult) {
-		return h.handleConfirmSupplierMsgTask(ec, e, supRequestEvent.ID, supRequestEvent.EventData.IncomingMessage, parent.ResultData)
+		return h.handleConfirmSupplierMsgTask(ec, e, supRequestEvent.ID, supRequestEvent.EventData.IncomingMessage, result)
 	})
+}
+
+func (h *Iso18626Handler) supplierConfirmationSource(ctx common.ExtendedContext, event events.Event) (events.Event, events.EventResult, error) {
+	if !event.ParentID.Valid {
+		return events.Event{}, events.EventResult{}, errors.New("supplier confirmation has no parent event")
+	}
+	parent, err := h.eventRepo.GetEvent(ctx, event.ParentID.String)
+	if err != nil {
+		return events.Event{}, events.EventResult{}, fmt.Errorf("load supplier confirmation parent: %w", err)
+	}
+	if parent.EventName == events.EventNameSupplierMsgReceived {
+		return parent, events.EventResult{CommonEventData: events.CommonEventData{IncomingMessage: suppMsgOkConfirmation()}}, nil
+	}
+	if parent.EventName != events.EventNameMessageRequester || !parent.ParentID.Valid {
+		return events.Event{}, events.EventResult{}, fmt.Errorf("supplier confirmation has unexpected parent %s", parent.EventName)
+	}
+	notice, err := h.eventRepo.GetEvent(ctx, parent.ParentID.String)
+	if err != nil {
+		return events.Event{}, events.EventResult{}, fmt.Errorf("load forwarded supplier message notice: %w", err)
+	}
+	if notice.EventName != events.EventNameSupplierMsgReceived {
+		return events.Event{}, events.EventResult{}, fmt.Errorf("expected supplier message notice, got %s", notice.EventName)
+	}
+	return notice, parent.ResultData, nil
 }
 
 func suppMsgOkConfirmation() *iso18626.ISO18626Message {
@@ -1022,7 +1043,7 @@ func suppMsgOkConfirmation() *iso18626.ISO18626Message {
 }
 
 func handleConfirmSuppMsgMissingAncestor(ctx common.ExtendedContext, event events.Event, cause error) (events.EventStatus, *events.EventResult) {
-	ctx.Logger().Warn(InternalFailedToConfirmSupplierMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID)
+	ctx.Logger().Warn(InternalFailedToConfirmSupplierMessage, "error", cause, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 
 	status := events.EventStatusError
 	resData := events.EventResult{}
@@ -1037,10 +1058,10 @@ func (h *Iso18626Handler) handleConfirmSupplierMsgTask(ctx common.ExtendedContex
 	waitRequestId string, supplierIllMsg *iso18626.ISO18626Message, supplierResult events.EventResult) (events.EventStatus, *events.EventResult) {
 	status := events.EventStatusSuccess
 	resData := events.EventResult{}
-	cResp, err := h.confirmRequesterResponse(ctx, event.IllTransactionID, waitRequestId, supplierIllMsg, supplierResult)
+	cResp, err := h.confirmRequesterResponse(ctx, event.IllTransactionID.String, waitRequestId, supplierIllMsg, supplierResult)
 	resData.IncomingMessage = cResp
 	if err != nil {
-		ctx.Logger().Error(InternalFailedToConfirmSupplierMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID)
+		ctx.Logger().Error(InternalFailedToConfirmSupplierMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 		status = events.EventStatusError
 		resData.EventError = &events.EventError{
 			Message: InternalFailedToConfirmSupplierMessage,
@@ -1054,10 +1075,10 @@ func (h *Iso18626Handler) handleConfirmRequesterMsgTask(ctx common.ExtendedConte
 	waitRequestId string, requesterIllMsg *iso18626.ISO18626Message, supplierResult events.EventResult) (events.EventStatus, *events.EventResult) {
 	status := events.EventStatusSuccess
 	resData := events.EventResult{}
-	cResp, err := h.confirmSupplierResponse(ctx, event.IllTransactionID, waitRequestId, requesterIllMsg, supplierResult)
+	cResp, err := h.confirmSupplierResponse(ctx, event.IllTransactionID.String, waitRequestId, requesterIllMsg, supplierResult)
 	resData.IncomingMessage = cResp
 	if err != nil {
-		ctx.Logger().Error(InternalFailedToConfirmRequesterMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID)
+		ctx.Logger().Error(InternalFailedToConfirmRequesterMessage, "error", err, "eventId", event.ID, "transactionId", event.IllTransactionID.String)
 		status = events.EventStatusError
 		resData.EventError = &events.EventError{
 			Message: InternalFailedToConfirmRequesterMessage,
@@ -1109,11 +1130,7 @@ func (c *Iso18626Handler) confirmSupplierResponse(ctx common.ExtendedContext, il
 	} else {
 		// We don't have response, so it was http error or connection error
 		if supplierResult.HttpFailure != nil {
-			(*wait.w).WriteHeader(supplierResult.HttpFailure.StatusCode)
-			if len(supplierResult.HttpFailure.Body) > 0 {
-				(*wait.w).Write(supplierResult.HttpFailure.Body)
-			}
-			wait.wg.Done()
+			wait.response <- messageConfirmation{failure: supplierResult.HttpFailure}
 			ctx.Logger().Warn("forwarding HTTP error response from supplier to requester", "transactionId", illTransId, "error", supplierResult.HttpFailure)
 			return nil, supplierResult.HttpFailure
 		}
@@ -1125,8 +1142,7 @@ func (c *Iso18626Handler) confirmSupplierResponse(ctx common.ExtendedContext, il
 			"errorType", eType, "errorValue", errorMessage)
 	}
 	var resmsg = createRequestingAgencyResponse(requesterIllMsg, messageStatus, errorType, ErrorValue(errorMessage))
-	writeResponse(ctx, resmsg, *wait.w)
-	wait.wg.Done()
+	wait.response <- messageConfirmation{message: resmsg}
 	return resmsg, nil
 }
 
@@ -1166,11 +1182,7 @@ func (c *Iso18626Handler) confirmRequesterResponse(ctx common.ExtendedContext, i
 		}
 	} else if requesterResult.HttpFailure != nil {
 		// We don't have response, so it was http error or connection error
-		(*wait.w).WriteHeader(requesterResult.HttpFailure.StatusCode)
-		if len(requesterResult.HttpFailure.Body) > 0 {
-			(*wait.w).Write(requesterResult.HttpFailure.Body)
-		}
-		wait.wg.Done()
+		wait.response <- messageConfirmation{failure: requesterResult.HttpFailure}
 		ctx.Logger().Warn("forwarding HTTP error response from requester to supplier", "transactionId", illTransId, "error", requesterResult.HttpFailure)
 		return nil, requesterResult.HttpFailure
 	} else if doNotSend, foundOk := requesterResult.CustomData[common.DO_NOT_SEND].(bool); foundOk && doNotSend {
@@ -1185,14 +1197,17 @@ func (c *Iso18626Handler) confirmRequesterResponse(ctx common.ExtendedContext, i
 			"errorType", eType, "errorValue", errorMessage)
 	}
 	var resmsg = createSupplyingAgencyResponse(supplierIllMsg, messageStatus, errorType, ErrorValue(errorMessage))
-	writeResponse(ctx, resmsg, *wait.w)
-	wait.wg.Done()
+	wait.response <- messageConfirmation{message: resmsg}
 	return resmsg, nil
 }
 
+type messageConfirmation struct {
+	message *iso18626.ISO18626Message
+	failure *httpclient.HttpError
+}
+
 type RequestWait struct {
-	w  *http.ResponseWriter
-	wg *sync.WaitGroup
+	response chan messageConfirmation
 }
 
 // requestWaitRegistry coordinates HTTP handlers and asynchronous confirmations.
@@ -1223,17 +1238,49 @@ func (r *requestWaitRegistry) take(id string) (RequestWait, bool) {
 	return wait, ok
 }
 
-func waitForMessageConfirmation(ctx common.ExtendedContext, eventBus events.EventBus, illTransID string, eventName events.EventName, data events.EventData, w http.ResponseWriter) error {
+// Budget HTTP processing from handler entry, leaving time for the response
+// before the server's 60-second write timeout.
+const messageConfirmationTimeout = 55 * time.Second
+
+func waitForMessageConfirmation(ctx common.ExtendedContext, eventBus events.EventBus, illTransID string, eventName events.EventName, data events.EventData, w http.ResponseWriter) (err error) {
+	// In-process callers also use this waiter. For HTTP, the earlier deadline
+	// from the start of the request wins.
+	waitCtx, cancel := context.WithTimeout(ctx, messageConfirmationTimeout)
+	defer cancel()
 	id := uuid.NewString()
-	var wg sync.WaitGroup
-	wg.Add(1)
+	defer func() {
+		if err != nil && errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
+			ctx.Logger().Warn("timed out waiting for ISO 18626 confirmation", "transactionId", illTransID, "eventId", id, "eventName", eventName)
+		}
+	}()
+	if err := waitCtx.Err(); err != nil {
+		return fmt.Errorf("waiting for ISO 18626 confirmation: %w", err)
+	}
+	response := make(chan messageConfirmation, 1)
 	// Register before publishing: a consumer may confirm before creation returns.
-	waitingReqs.register(id, RequestWait{w: &w, wg: &wg})
+	waitingReqs.register(id, RequestWait{response: response})
 	defer waitingReqs.take(id)
-	if _, err := eventBus.CreateNoticeWithID(id, illTransID, eventName, data, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers); err != nil {
-		ctx.Logger().Error(InternalFailedToCreateNotice, "error", err, "transactionId", illTransID)
+
+	args := ctx.LoggerArgs()
+	publishCtx := common.CreateExtCtxWithArgs(waitCtx, &args)
+	if _, err := events.WithContext(eventBus, publishCtx).CreateNoticeWithID(id, illTransID, eventName, data, events.EventStatusSuccess, events.EventDomainIllTransaction, events.SignalConsumers); err != nil {
+		if waitCtx.Err() == nil {
+			ctx.Logger().Error(InternalFailedToCreateNotice, "error", err, "transactionId", illTransID)
+		}
 		return err
 	}
-	wg.Wait()
-	return nil
+	select {
+	case confirmation := <-response:
+		if confirmation.failure != nil {
+			w.WriteHeader(confirmation.failure.StatusCode)
+			if len(confirmation.failure.Body) > 0 {
+				_, _ = w.Write(confirmation.failure.Body)
+			}
+		} else {
+			writeResponse(ctx, confirmation.message, w)
+		}
+		return nil
+	case <-waitCtx.Done():
+		return fmt.Errorf("waiting for ISO 18626 confirmation: %w", waitCtx.Err())
+	}
 }

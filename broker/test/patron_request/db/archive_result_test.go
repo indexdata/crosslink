@@ -1,7 +1,6 @@
 package db
 
 import (
-	"os"
 	"testing"
 	"time"
 
@@ -39,11 +38,6 @@ func TestArchiveRequestReportsChangedSelection(t *testing.T) {
 }
 
 func TestArchiveRequestBooleanCompatibility(t *testing.T) {
-	checkArchiveRequestBooleanCompatibility(t)
-}
-
-func checkArchiveRequestBooleanCompatibility(t *testing.T) {
-	t.Helper()
 	for _, side := range []string{"borrowing", "lending"} {
 		t.Run(side, func(t *testing.T) {
 			f := createLendingArchiveFixture(t)
@@ -68,30 +62,35 @@ func checkArchiveRequestBooleanCompatibility(t *testing.T) {
 }
 
 func TestArchiveSkipReasonsMigrationRoundTrip(t *testing.T) {
-	repo := prRepo.(*pr_db.PgPrRepo)
-	down, err := os.ReadFile("../../../migrations/081_archive_skip_reasons.down.sql")
+	m, pool := openBrokerMigrationAt(t, 81)
+	_, err := pool.Exec(appCtx, `INSERT INTO archived_resource
+		(owner,resource_type,resource_id,schema_version,anonymized,bundle)
+		VALUES ('owner','lending-patron-request','existing',1,false,'{}');
+		INSERT INTO patron_request (id,state,side,requester_symbol,supplier_symbol)
+		VALUES ('borrower','CLOSED','borrowing','owner',NULL), ('lender','CLOSED','lending',NULL,'owner');
+	`)
 	require.NoError(t, err)
-	up, err := os.ReadFile("../../../migrations/081_archive_skip_reasons.up.sql")
-	require.NoError(t, err)
-	f := createLendingArchiveFixture(t)
-	result, err := repo.ArchiveLendingRequest(appCtx, lendingFixtureRequest(f), f.supplierOwner, time.Now(), false)
-	require.NoError(t, err)
-	require.Equal(t, pr_db.ArchiveResultArchived, result)
-	_, err = repo.Pool.Exec(appCtx, string(down))
-	require.NoError(t, err)
-	// Restore the current schema even if an assertion fails while rolled back.
-	t.Cleanup(func() {
-		_, err := repo.Pool.Exec(appCtx, string(up))
-		require.NoError(t, err)
-	})
+
+	require.NoError(t, m.Steps(-1))
 	for _, side := range []string{"borrowing", "lending"} {
 		var detailed bool
-		require.NoError(t, repo.Pool.QueryRow(appCtx, `SELECT to_regprocedure($1) IS NOT NULL`, "archive_"+side+"_request_result(text,text,text,timestamp,timestamp,boolean)").Scan(&detailed))
+		require.NoError(t, pool.QueryRow(appCtx, `SELECT to_regprocedure($1) IS NOT NULL`,
+			"archive_"+side+"_request_result(text,text,text,timestamp,timestamp,boolean)").Scan(&detailed))
 		require.False(t, detailed)
 	}
+
 	// The original boolean API still archives requests after rollback.
-	checkArchiveRequestBooleanCompatibility(t)
-	var archived int
-	require.NoError(t, repo.Pool.QueryRow(appCtx, `SELECT count(*) FROM archived_resource WHERE resource_id=$1`, f.lending).Scan(&archived))
-	require.Equal(t, 1, archived, "rollback must preserve existing archives")
+	for _, tc := range []struct{ id, query string }{
+		{"borrower", `SELECT archive_borrowing_request(id,'owner',state,updated_at,now()::timestamp,false) FROM patron_request WHERE id=$1`},
+		{"lender", `SELECT archive_lending_request(id,'owner',state,updated_at,now()::timestamp,false) FROM patron_request WHERE id=$1`},
+	} {
+		var archived bool
+		require.NoError(t, pool.QueryRow(appCtx, tc.query, tc.id).Scan(&archived))
+		require.True(t, archived)
+	}
+
+	require.NoError(t, m.Steps(1))
+	var count int
+	require.NoError(t, pool.QueryRow(appCtx, `SELECT count(*) FROM archived_resource`).Scan(&count))
+	require.Equal(t, 3, count, "round trip must preserve existing archives")
 }

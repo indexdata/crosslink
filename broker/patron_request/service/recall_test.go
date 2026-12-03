@@ -43,7 +43,7 @@ func TestRecallAction(t *testing.T) {
 			if tc.date != nil || tc.name == "null" {
 				params["dueDate"] = tc.date
 			}
-			status, _ := svc.handleInvokeAction(appCtx, events.Event{ID: "recall", PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: params}})
+			status, _ := svc.handleInvokeAction(appCtx, events.Event{ID: "recall", PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: params}})
 			if tc.invalid || tc.failedSend {
 				require.NotEqual(t, events.EventStatusSuccess, status)
 				assert.Equal(t, pr.State, repo.savedPr.State)

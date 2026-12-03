@@ -8,6 +8,7 @@ import (
 	"github.com/indexdata/crosslink/broker/handler"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/iso18626"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type PatronRequestNotificationService struct {
@@ -33,7 +34,7 @@ func (n *PatronRequestNotificationService) SendPatronRequestNotification(ctx com
 
 	notificationEvent := events.Event{
 		ID:              eventID,
-		PatronRequestID: pr.ID,
+		PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
 		EventData:       data,
 	}
 
@@ -52,7 +53,7 @@ func (n *PatronRequestNotificationService) handleInvokeNotification(ctx common.E
 	if event.EventData.Notification == nil {
 		return logActionErrorAndReturnResult(ctx, "invalid event data: missing notification", nil)
 	}
-	pr, err := n.prRepo.GetPatronRequestById(ctx, event.PatronRequestID)
+	pr, err := n.prRepo.GetPatronRequestById(ctx, event.PatronRequestID.String)
 	if err != nil {
 		return logActionErrorAndReturnResult(ctx, "failed to read patron request", err)
 	}

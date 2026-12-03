@@ -181,7 +181,7 @@ func TestHandleInvokeCheckLimitTransitionsToOverLimit(t *testing.T) {
 	actionService := CreatePatronRequestActionService(prRepo, illRepo, eventBus, new(MockIso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	action := BorrowerActionCheckLimit
 
-	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, ActionOutcomeReview, result.ActionResult.Outcome)
@@ -223,7 +223,7 @@ func TestHandleInvokeCheckLimitFailureStaysValidated(t *testing.T) {
 	actionService := CreatePatronRequestActionService(prRepo, illRepo, new(MockEventBus), new(MockIso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	action := BorrowerActionCheckLimit
 
-	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "missing patron for patron limit check", result.EventError.Message)
@@ -338,7 +338,7 @@ func TestHandleInvokeCheckDuplicateTransitionsToDuplicate(t *testing.T) {
 	actionService := CreatePatronRequestActionService(prRepo, illRepo, new(MockEventBus), new(MockIso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	action := BorrowerActionCheckDuplicate
 
-	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, ActionOutcomeReview, result.ActionResult.Outcome)
@@ -377,7 +377,7 @@ func TestHandleInvokeCheckDuplicateFailureStaysMetadataUpdated(t *testing.T) {
 	actionService := CreatePatronRequestActionService(prRepo, illRepo, new(MockEventBus), new(MockIso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	action := BorrowerActionCheckDuplicate
 
-	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, result := actionService.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to check for duplicate patron requests", result.EventError.Message)
@@ -423,7 +423,7 @@ func TestHandleInvokeActionNoPR(t *testing.T) {
 	prAction := CreatePatronRequestActionService(mockPrRepo, new(IllRepoMock), *new(events.EventBus), new(handler.Iso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{}, errors.New("not fund"))
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to read patron request", resultData.EventError.Message)
@@ -437,7 +437,7 @@ func TestHandleInvokeActionNoPRSide(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{State: BorrowerStateNew, Side: "helper", IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "state NEW does not support action validate-patron", resultData.EventError.Message)
@@ -448,7 +448,7 @@ func TestHandleInvokeActionWhichIsNotAllowed(t *testing.T) {
 	prAction := CreatePatronRequestActionService(mockPrRepo, new(IllRepoMock), *new(events.EventBus), new(handler.Iso18626Handler), nil, new(EmailSenderMock), nil, nil)
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{State: BorrowerStateValidated, Side: SideBorrowing}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "state VALIDATED does not support action validate-patron", resultData.EventError.Message)
@@ -460,7 +460,7 @@ func TestHandleInvokeActionNoLms(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS creator not configured", resultData.EventError.Message)
@@ -477,7 +477,7 @@ func TestHandleInvokeActionTerminateUsesClosingAction(t *testing.T) {
 		TerminalState: false,
 	}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -511,7 +511,7 @@ func TestHandleInvokeActionTerminateFallsBackWhenClosingActionFails(t *testing.T
 	refreshedPr.UpdatedAt = currentUpdatedAt
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(refreshedPr, nil).Once()
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(LenderStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -538,7 +538,7 @@ func TestHandleInvokeActionTerminateReportsReloadFailureBeforeFallback(t *testin
 	}, nil).Once()
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{}, assert.AnError).Once()
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to reload patron request before local close", resultData.EventError.Message)
@@ -555,7 +555,7 @@ func TestHandleInvokeActionTerminateReportsUnavailableClosingActionOnFallback(t 
 		Side:  SideLending,
 	}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(LenderStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -574,7 +574,7 @@ func TestHandleInvokeActionTerminateFallsBackWithoutClosingAction(t *testing.T) 
 		Side:  SideBorrowing,
 	}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(BorrowerStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -614,7 +614,7 @@ func TestHandleInvokeActionTerminateDeletesRequesterItem(t *testing.T) {
 			}, nil).Once()
 			action := TerminateAction
 
-			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.Equal(t, string(BorrowerStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -646,7 +646,7 @@ func TestHandleInvokeActionTerminateReportsRequesterDeleteItemFailure(t *testing
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{ID: "item-record-1", Barcode: "item-1", LmsRequestID: getDbText(patronRequestId)}}, nil).Once()
 	action := TerminateAction
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(BorrowerStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -676,7 +676,7 @@ func TestHandleInvokeActionTerminateDoesNotDeleteUnconfirmedRequesterItem(t *tes
 	}}, nil).Once()
 	action := TerminateAction
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(BorrowerStateManuallyClosed), *resultData.ActionResult.ToState)
@@ -695,7 +695,7 @@ func TestHandleInvokeActionTerminateRejectsTerminal(t *testing.T) {
 		TerminalState: true,
 	}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "patron request "+patronRequestId+" is already terminal", resultData.EventError.Message)
@@ -710,7 +710,7 @@ func TestHandleBorrowingActionMissingRequesterSymbol(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "missing requester symbol", resultData.EventError.Message)
@@ -735,7 +735,7 @@ func TestHandleInvokeActionUpdateMetadataNeedReview(t *testing.T) {
 	mockEventBus.On("CreateNoticeWithParent", fakeEventID).Return("", nil)
 	action := BorrowerActionUpdateMetadata
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -784,7 +784,7 @@ func TestHandleInvokeActionUpdateMetadataFromNeedsReview(t *testing.T) {
 			action := BorrowerActionUpdateMetadata
 
 			status, result := prAction.handleInvokeAction(appCtx, events.Event{
-				ID: "metadata-retry", PatronRequestID: patronRequestId,
+				ID: "metadata-retry", PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 				EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 			})
 
@@ -822,6 +822,19 @@ func TestHandleInvokeActionUpdateMetadataFromNeedsReview(t *testing.T) {
 }
 
 func TestHandleInvokeActionUpdateMetadataMissingLookupParamsNeedsReview(t *testing.T) {
+	queryBuilder := catalog.NewQueryBuilderIsxn(false)
+	adapters := map[string]catalog.LookupAdapter{
+		"sru":  catalog.CreateSruLookupAdapter(http.DefaultClient, []string{"http://unused"}, "", queryBuilder, nil, nil, "marcxml"),
+		"mock": &catalog.MockLookupShared{},
+	}
+	for name, lookupAdapter := range adapters {
+		t.Run(name, func(t *testing.T) {
+			assertUpdateMetadataMissingLookupParamsNeedsReview(t, lookupAdapter)
+		})
+	}
+}
+
+func assertUpdateMetadataMissingLookupParamsNeedsReview(t *testing.T, lookupAdapter catalog.LookupAdapter) {
 	mockPrRepo := new(MockPrRepo)
 	lmsCreator := new(MockLmsCreator)
 	mockEventBus := new(MockEventBus)
@@ -838,8 +851,6 @@ func TestHandleInvokeActionUpdateMetadataMissingLookupParamsNeedsReview(t *testi
 			},
 		},
 	}, "", nil)
-	queryBuilder := catalog.NewQueryBuilderIsxn(false)
-	lookupAdapter := catalog.CreateSruLookupAdapter(http.DefaultClient, []string{"http://unused"}, "", queryBuilder, nil, nil, "marcxml")
 	lookupAdapterFactory := lookupFactoryWithAdapter(lookupAdapter)
 	prAction := CreatePatronRequestActionService(mockPrRepo, illRepo, mockEventBus, new(handler.Iso18626Handler), lmsCreator, new(EmailSenderMock), lookupAdapterFactory, nil)
 	illRequest := iso18626.Request{}
@@ -849,7 +860,7 @@ func TestHandleInvokeActionUpdateMetadataMissingLookupParamsNeedsReview(t *testi
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr, nil)
 
 	action := BorrowerActionUpdateMetadata
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, BorrowerStateNeedsReview, mockPrRepo.savedPr.State)
@@ -901,7 +912,7 @@ func TestHandleInvokeActionValidateSendRequest(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(sentPR, nil)
 	mockEventBus.On("CreateNoticeWithParent", fakeEventID).Return("", nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{ID: fakeEventID, PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -924,7 +935,7 @@ func TestHandleInvokeActionValidateSendRequestDuplicateResponseIsFailure(t *test
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(readyPr, nil)
 	action := BorrowerActionSendRequest
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.NotNil(t, resultData)
@@ -957,7 +968,7 @@ func TestHandleInvokeActionCloseRequestFromDuplicate(t *testing.T) {
 	action := BorrowerActionCloseRequest
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData: events.EventData{CommonEventData: events.CommonEventData{
 			Action: &action,
 		}},
@@ -1080,7 +1091,7 @@ func TestHandleInvokeActionTransitionActions(t *testing.T) {
 			mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr, nil)
 
 			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-				PatronRequestID: patronRequestId,
+				PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 				EventData: events.EventData{CommonEventData: events.CommonEventData{
 					Action: &tt.action,
 				}},
@@ -1144,7 +1155,7 @@ func TestHandleInvokeActionSkipPatronValidationRunsConfiguredAutoActions(t *test
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              fakeEventID,
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData: events.EventData{CommonEventData: events.CommonEventData{
 			Action: &action,
 		}},
@@ -1329,7 +1340,7 @@ func TestHandleInvokeActionValidateGetAdapterFailed(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest, NeedsAttention: true}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to create LMS adapter", resultData.EventError.Message)
@@ -1345,7 +1356,7 @@ func TestHandleInvokeActionValidateLookupFailed(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS LookupUser failed", resultData.EventError.Message)
@@ -1416,7 +1427,7 @@ func TestHandleInvokeActionValidatePatronProblem(t *testing.T) {
 	}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.Equal(t, ActionOutcomeReview, resultData.ActionResult.Outcome)
@@ -1446,7 +1457,7 @@ func TestHandleInvokeActionValidatePatronProfileIneligible(t *testing.T) {
 	}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.Equal(t, ActionOutcomeReview, resultData.ActionResult.Outcome)
@@ -1475,7 +1486,7 @@ func TestHandleInvokeActionRepeatedPatronProblemKeepsNeedsAttention(t *testing.T
 	}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusProblem, status)
 	assert.Equal(t, ActionOutcomeReview, resultData.ActionResult.Outcome)
@@ -1495,7 +1506,7 @@ func TestHandleInvokeActionSendRequest(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: BorrowerStateReadyToSend, Side: SideBorrowing, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}}, nil)
 	action := BorrowerActionSendRequest
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Nil(t, resultData.IncomingMessage)
@@ -1556,7 +1567,7 @@ func TestHandleInvokeActionReceiveOK(t *testing.T) {
 			}, nil)
 
 			action := BorrowerActionReceive
-			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.Nil(t, resultData.OutgoingMessage)
 			assert.Nil(t, resultData.IncomingMessage)
@@ -1602,7 +1613,7 @@ func TestHandleInvokeActionReceivePersistsOnlyAcceptedItems(t *testing.T) {
 	}
 	action := BorrowerActionReceive
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS AcceptItem failed", resultData.EventError.Message)
@@ -1646,7 +1657,7 @@ func TestHandleInvokeActionReceiveSkipsPreviouslyAcceptedItems(t *testing.T) {
 	}, nil).Once()
 	action := BorrowerActionReceive
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(BorrowerStateReceived), *resultData.ActionResult.ToState)
@@ -1678,7 +1689,7 @@ func TestHandleInvokeActionReceiveCompensatesWhenAcceptedItemCannotBeRecorded(t 
 	}).Return(errors.New("database unavailable")).Once()
 	action := BorrowerActionReceive
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to record LMS AcceptItem", resultData.EventError.Message)
@@ -1698,7 +1709,7 @@ func TestHandleInvokeActionReceiveAcceptItemFailed(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "1234"}}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS AcceptItem failed", resultData.EventError.Message)
@@ -1724,7 +1735,7 @@ func TestHandleInvokeActionReceiveNoItem(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil).Twice()
 
 	action := BorrowerActionReceive
-	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, BorrowerStateReceived, mockPrRepo.savedPr.State)
@@ -1752,7 +1763,7 @@ func TestHandleInvokeActionReceiveNoItemSaveFailed(t *testing.T) {
 	mockPrRepo.saveItemFail = true
 
 	action := BorrowerActionReceive
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "receiveBorrowingRequest failed to create fallback item", resultData.EventError.Message)
@@ -1771,7 +1782,7 @@ func TestHandleInvokeActionReceiveItemLookupFailure(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionReceive
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "receiveBorrowingRequest failed to get items by PR ID", resultData.EventError.Message)
 	assert.Equal(t, "failed to get items: assert.AnError general error for testing", resultData.EventError.Cause)
@@ -1787,7 +1798,7 @@ func TestHandleInvokeActionCheckOutOK(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "1234"}}, nil)
 
 	action := BorrowerActionCheckOut
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -1805,7 +1816,7 @@ func TestHandleInvokeActionCheckOutItemFails(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionCheckOut
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "checkoutBorrowingRequest failed to get items by PR ID", resultData.EventError.Message)
@@ -1822,7 +1833,7 @@ func TestHandleInvokeActionCheckOutFails(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionCheckOut
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS CheckOutItem failed", resultData.EventError.Message)
 }
@@ -1837,7 +1848,7 @@ func TestHandleInvokeActionCheckInOK(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "1234"}}, nil)
 
 	action := BorrowerActionCheckIn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -1855,7 +1866,7 @@ func TestHandleInvokeActionCheckInItemFails(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionCheckIn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "checkinBorrowingRequest failed to get items by PR ID", resultData.EventError.Message)
@@ -1872,7 +1883,7 @@ func TestHandleInvokeActionCheckInFails(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionCheckIn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS CheckInItem failed", resultData.EventError.Message)
 }
@@ -1895,7 +1906,7 @@ func TestHandleInvokeActionShipReturnOK(t *testing.T) {
 	}, nil)
 
 	action := BorrowerActionShipReturn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Nil(t, resultData.IncomingMessage)
@@ -1919,7 +1930,7 @@ func TestHandleInvokeActionShipReturnItemFails(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
 	action := BorrowerActionShipReturn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "shipReturnBorrowingRequest failed to get items by PR ID", resultData.EventError.Message)
@@ -1936,7 +1947,7 @@ func TestHandleInvokeActionShipReturnFails(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{ID: "item-created", Barcode: "1234", LmsRequestID: getDbText(patronRequestId)}}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := BorrowerActionShipReturn
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS DeleteItem failed", resultData.EventError.Message)
@@ -1979,7 +1990,7 @@ func TestHandleInvokeActionCancelRequest(t *testing.T) {
 				if tc.note != "" {
 					data.CustomData = map[string]any{"note": tc.note}
 				}
-				status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: data})
+				status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: data})
 
 				assert.Equal(t, events.EventStatusSuccess, status)
 				assert.Nil(t, resultData.IncomingMessage)
@@ -2025,7 +2036,7 @@ func TestCancelBorrowingRequestFailurePreservesReason(t *testing.T) {
 	repo.On("GetPatronRequestById", pr.ID).Return(pr, nil)
 	action := BorrowerActionCancelRequest
 	status, result := service.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: pr.ID,
+		PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: map[string]any{"note": "#CancellationReason: InvalidUser#"}},
 	})
 	assert.Equal(t, events.EventStatusProblem, status)
@@ -2073,7 +2084,7 @@ func TestHandleInvokeActionAcceptCondition(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: BorrowerStateConditionPending, Side: SideBorrowing, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}, SupplierSymbol: pgtype.Text{Valid: true, String: "ISIL:SUP1"}}, nil)
 	action := BorrowerActionAcceptCondition
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Nil(t, resultData.IncomingMessage)
@@ -2095,7 +2106,7 @@ func TestHandleInvokeActionAcceptConditionMarksReceivedConditionNotificationsAcc
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: BorrowerStateConditionPending, Side: SideBorrowing, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}, SupplierSymbol: pgtype.Text{Valid: true, String: "ISIL:SUP1"}, NeedsAttention: true}, nil)
 	action := BorrowerActionAcceptCondition
 
-	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockPrRepo.markedConditionNotificationsReceipts, 1) {
@@ -2118,7 +2129,7 @@ func TestHandleInvokeActionRejectCondition(t *testing.T) {
 	illRequest := iso18626.Request{}
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: BorrowerStateConditionPending, Side: SideBorrowing, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}, SupplierSymbol: pgtype.Text{Valid: true, String: "ISIL:SUP1"}}, nil)
 	action := BorrowerActionRejectCondition
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Nil(t, resultData.IncomingMessage)
@@ -2141,7 +2152,7 @@ func TestHandleInvokeActionRejectConditionMarksReceivedConditionNotificationsRej
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: BorrowerStateConditionPending, Side: SideBorrowing, RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:REC1"}, SupplierSymbol: pgtype.Text{Valid: true, String: "ISIL:SUP1"}}, nil)
 	action := BorrowerActionRejectCondition
 
-	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	if assert.Len(t, mockPrRepo.markedConditionNotificationsReceipts, 1) {
@@ -2339,7 +2350,7 @@ func TestHandleInvokeLenderActionNoSupplierSymbol(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateNew, Side: SideLending}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "missing supplier symbol", resultData.EventError.Message)
@@ -2355,7 +2366,7 @@ func TestHandleInvokeLenderActionNoLms(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateNew, Side: SideLending, SupplierSymbol: pgtype.Text{Valid: true, String: "ISIL:SUP1"}}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to create LMS adapter", resultData.EventError.Message)
@@ -2397,7 +2408,7 @@ func TestHandleInvokeLenderActionValidatePatron(t *testing.T) {
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-validate",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron, User: "okapi-user-1"}},
 	})
 
@@ -2442,7 +2453,7 @@ func TestHandleInvokeLenderActionValidateAutoActionError(t *testing.T) {
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-validate",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}},
 	})
 
@@ -2491,7 +2502,7 @@ func TestHandleInvokeLenderActionValidateHandlesRequestItemFailureTransition(t *
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-validate",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}},
 	})
 
@@ -2543,7 +2554,7 @@ func TestHandleInvokeLenderActionValidateToleratesWillSupplyProblem(t *testing.T
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-validate",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -2613,7 +2624,7 @@ func TestHandleInvokeLenderActionValidateAutoActionCreateTaskError(t *testing.T)
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-validate",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &actionValidatePatron}},
 	})
 
@@ -2671,7 +2682,7 @@ func TestHandleInvokeLenderActionWillSupplyDoesNotRequestItem(t *testing.T) {
 			mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: test.state, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 			action := LenderActionWillSupply
 
-			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.NotNil(t, resultData)
@@ -2763,7 +2774,7 @@ func TestHandleInvokeLenderActionRejectCancel(t *testing.T) {
 	action := LenderActionRejectCancel
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -2791,7 +2802,7 @@ func TestHandleInvokeLenderActionRequestItemNcipFailed(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil).Once()
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := LenderActionRequestItem
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS RequestItem failed", resultData.EventError.Message)
@@ -2817,7 +2828,7 @@ func TestHandleInvokeLenderActionRequestItemSaveItemFailed(t *testing.T) {
 	mockPrRepo.saveItemFail = true
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := LenderActionRequestItem
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to save item", resultData.EventError.Message)
@@ -2837,7 +2848,7 @@ func TestHandleInvokeLenderActionRequestItemRejectsEmptyBarcode(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil).Once()
 	action := LenderActionRequestItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS RequestItem returned an empty barcode", resultData.EventError.Message)
@@ -2880,7 +2891,7 @@ func TestHandleInvokeLenderActionRequestItemWhenNcipIsDisabled(t *testing.T) {
 			mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil).Once()
 			action := LenderActionRequestItem
 
-			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 			assert.Equal(t, events.EventStatusSuccess, status)
 			assert.Equal(t, ActionOutcomeSuccess, resultData.ActionResult.Outcome)
@@ -3017,7 +3028,7 @@ func TestHandleInvokeLenderActionCannotSupply(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateValidated, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionCannotSupply
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 	}})
 
@@ -3055,7 +3066,7 @@ func TestHandleInvokeLenderActionCannotSupplyWithReason(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateValidated, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil)
 	action := LenderActionCannotSupply
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":           "my note",
@@ -3099,7 +3110,7 @@ func TestHandleInvokeLenderActionCannotSupplySucceedsWhenReasonNotificationFails
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil)
 	action := LenderActionCannotSupply
 
-	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, _ := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"reasonUnfilled": "NotOnShelf"},
 	}})
@@ -3123,7 +3134,7 @@ func TestHandleInvokeLenderActionCannotSupplyContinuesWhenCancelRequestItemFails
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionCannotSupply
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 	}})
 
@@ -3154,7 +3165,7 @@ func TestHandleInvokeLenderActionCannotSupplyIsoFailureStillBlocksTransition(t *
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionCannotSupply
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"reasonUnfilled": "NotOnShelf"},
 	}})
@@ -3187,7 +3198,7 @@ func TestHandleInvokeLenderActionAddItem(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "existing"}}, nil)
 	action := LenderActionAddItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"barcode":    "  scanned-barcode  ",
@@ -3241,7 +3252,7 @@ func TestHandleInvokeLenderActionAddItemContinuesFromItemPending(t *testing.T) {
 	action := LenderActionAddItem
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData: events.EventData{
 			CommonEventData: events.CommonEventData{Action: &action},
 			CustomData:      map[string]any{"barcode": "manual-item"},
@@ -3286,7 +3297,7 @@ func TestHandleInvokeLenderActionAddItemRejectsMissingOrDuplicateBarcode(t *test
 			}
 			action := LenderActionAddItem
 
-			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 				CommonEventData: events.CommonEventData{Action: &action},
 				CustomData:      map[string]any{"barcode": tt.barcode},
 			}})
@@ -3309,7 +3320,7 @@ func TestHandleInvokeLenderActionRemoveManualItem(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{item}, nil)
 	action := LenderActionRemoveItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"barcode": " barcode-1 "},
 	}})
@@ -3338,7 +3349,7 @@ func TestHandleInvokeLenderActionRemoveItemKeepsItemPendingAttention(t *testing.
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{item}, nil)
 	action := LenderActionRemoveItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"barcode": "barcode-1"},
 	}})
@@ -3366,7 +3377,7 @@ func TestHandleInvokeLenderActionRemoveLmsRequestedItem(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{item}, nil)
 	action := LenderActionRemoveItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"barcode": "barcode-1"},
 	}})
@@ -3390,7 +3401,7 @@ func TestHandleInvokeLenderActionRemoveItemKeepsItemWhenLmsCancelFails(t *testin
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{item}, nil)
 	action := LenderActionRemoveItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"barcode": "barcode-1"},
 	}})
@@ -3415,7 +3426,7 @@ func TestHandleInvokeLenderActionRemoveItemRetainsItemWhenDeleteFailsAfterCancel
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{item}, nil)
 	action := LenderActionRemoveItem
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"barcode": "barcode-1"},
 	}})
@@ -3442,7 +3453,7 @@ func TestHandleInvokeLenderActionAddConditionOK(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateWillSupplyPending, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"loanCondition": "my condition",
@@ -3489,7 +3500,7 @@ func TestHandleInvokeLenderActionAddConditionLogsIsoExchangeWhenSavingNotificati
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-add-condition",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData: events.EventData{
 			CommonEventData: events.CommonEventData{Action: &action},
 			CustomData:      map[string]any{"loanCondition": "my condition"},
@@ -3523,7 +3534,7 @@ func TestHandleInvokeLenderActionAddConditionDoesNotRequestItem(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateWillSupply, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData:      map[string]any{"loanCondition": "my condition"},
 	}})
@@ -3545,7 +3556,7 @@ func TestHandleInvokeLenderActionAskRetryMissingItemId(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateValidated, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":        "isbn",
@@ -3567,7 +3578,7 @@ func TestHandleInvokeLenderActionAskRetryCost(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateValidated, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":        "too low",
@@ -3589,7 +3600,7 @@ func TestHandleInvokeLenderActionAskRetryMissingReasonRetry(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateValidated, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":   "isbn",
@@ -3619,7 +3630,7 @@ func TestHandleInvokeLenderActionAskRetryInvalidRequesterDoesNotPanic(t *testing
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"itemId":      "0201896834",
@@ -3649,7 +3660,7 @@ func TestHandleInvokeLenderActionAskRetryFull(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":        "isbn",
@@ -3686,7 +3697,7 @@ func TestHandleInvokeLenderActionAskRetryContinuesWhenCancelRequestItemFails(t *
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionAskRetry
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"itemId":      "0201896834",
@@ -3732,7 +3743,7 @@ func TestHandleInvokeBorrowerActionAcceptRetryAutoActionCreateTaskError(t *testi
 	action := BorrowerActionAcceptRetry
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
 		ID:              "invoke-accept-retry",
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -3806,7 +3817,7 @@ func TestHandleInvokeLenderActionAddConditionMinimumCost(t *testing.T) {
 			}
 			action := LenderActionAddCondition
 			status, result := actionService.handleInvokeAction(appCtx, events.Event{
-				PatronRequestID: patronRequestId,
+				PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 				EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: params},
 			})
 
@@ -3847,7 +3858,7 @@ func TestHandleInvokeLenderActionAddConditionMissingConditionAndCost(t *testing.
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateWillSupplyPending, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note": "Condition note",
@@ -3871,7 +3882,7 @@ func TestHandleInvokeLenderActionAddConditionWithCurrency(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateWillSupplyPending, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"loanCondition": "my condition",
@@ -3921,7 +3932,7 @@ func TestHandleInvokeLenderActionAddConditionMissingCurrency(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateWillSupplyPending, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"loanCondition": "my condition",
@@ -3946,7 +3957,7 @@ func TestHandleInvokeLenderActionAddConditionTypeCost(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{IllRequest: illRequest, State: LenderStateWillSupplyPending, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionAddCondition
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"loanCondition": "my condition",
@@ -3990,7 +4001,7 @@ func TestHandleInvokeLenderActionShipOK(t *testing.T) {
 
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note": "my note",
@@ -4030,7 +4041,7 @@ func TestHandleInvokeLenderActionShipCopyOrLoanCreatesDeferredLmsItem(t *testing
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{PrID: patronRequestId, Barcode: "barcode-1", LmsRequestID: getDbText("request-1")}}, nil).Once()
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -4062,7 +4073,7 @@ func TestHandleInvokeLenderActionShipCopyOrLoanCreatesDeferredLmsItemAlongsideMa
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{manualItem, requestedItem}, nil).Once()
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -4083,7 +4094,7 @@ func TestHandleInvokeLenderActionSupplyDocument(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateWillSupply, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	action := LenderActionSupplyDocument
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":        "Document ready",
@@ -4154,7 +4165,7 @@ func TestHandleInvokeLenderActionShipNewTitleOK(t *testing.T) {
 
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -4192,7 +4203,7 @@ func TestHandleInvokeLenderActionShipNewTitleFail(t *testing.T) {
 
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "failed to save item", resultData.EventError.Message)
@@ -4213,7 +4224,7 @@ func TestHandleInvokeLenderActionShipGetItemsByIdFail(t *testing.T) {
 
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "no items for shipping in the request", resultData.EventError.Message)
@@ -4233,7 +4244,7 @@ func TestHandleInvokeLenderActionShipGetItemsByIdEmpty(t *testing.T) {
 
 	action := LenderActionShip
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "no items for shipping in the request", resultData.EventError.Message)
@@ -4252,7 +4263,7 @@ func TestHandleInvokeLenderActionShipLmsFailed(t *testing.T) {
 	action := LenderActionShip
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS CheckOutItem failed", resultData.EventError.Message)
@@ -4269,7 +4280,7 @@ func TestHandleInvokeLenderActionMarkReceivedOK(t *testing.T) {
 	mockPrRepo.On("GetPatronRequestById", patronRequestId).Return(pr_db.PatronRequest{ID: patronRequestId, IllRequest: illRequest, State: LenderStateShippedReturn, Side: SideLending, SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1")}, nil)
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "1234"}}, nil)
 	action := LenderActionMarkReceived
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -4287,7 +4298,7 @@ func TestHandleInvokeLenderActionMarkReceivedNoItems(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := LenderActionMarkReceived
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "no items for check-in in the request", resultData.EventError.Message)
@@ -4304,7 +4315,7 @@ func TestHandleInvokeLenderActionMarkReceivedLmsFailed(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "1234"}}, nil)
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := LenderActionMarkReceived
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "LMS CheckInItem failed", resultData.EventError.Message)
@@ -4323,7 +4334,7 @@ func TestHandleInvokeLenderActionAcceptCancel(t *testing.T) {
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionAcceptCancel
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -4351,7 +4362,7 @@ func TestHandleInvokeLenderActionAcceptCancelContinuesWhenCancelRequestItemFails
 	mockPrRepo.On("GetItemsByPrId", patronRequestId).Return([]pr_db.Item{{Barcode: "item-1", LmsRequestID: getDbText("req-1")}}, nil)
 	action := LenderActionAcceptCancel
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, LenderStateCancelled, mockPrRepo.savedPr.State)
@@ -4379,7 +4390,7 @@ func TestHandleInvokeLenderActionAcceptCancelMissingRequesterSymbol(t *testing.T
 	mockPrRepo.On("GetPatronRequestByIdForUpdate", patronRequestId).Return(pr_db.PatronRequest{RequesterSymbol: pgtype.Text{Valid: true, String: "ISIL:x"}, State: BorrowerStateNew, Side: SideBorrowing, Tenant: pgtype.Text{Valid: true, String: "testlib"}, IllRequest: illRequest}, nil)
 	action := LenderActionAcceptCancel
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusError, status)
 	assert.Equal(t, "invalid requester symbol", resultData.EventError.Message)
@@ -5108,7 +5119,7 @@ func TestHandleInvokeActionBorrowerActionSendNotification(t *testing.T) {
 		SendTo:        &[]proapi.ModelActionParamsSendTo{proapi.ModelActionParamsSendToPatron, proapi.ModelActionParamsSendToStaff},
 		TemplateLabel: ptr("received-template"),
 	}}
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -5132,7 +5143,7 @@ func TestHandleInvokeActionBorrowerActionSendNotification_emailServiceNotReady(t
 		SendTo:        &[]proapi.ModelActionParamsSendTo{proapi.ModelActionParamsSendToPatron, proapi.ModelActionParamsSendToStaff},
 		TemplateLabel: ptr("received-template"),
 	}}
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
 
 	assert.NotNil(t, resultData)
 	assert.Equal(t, events.EventStatusProblem, status)
@@ -5166,7 +5177,7 @@ func TestHandleInvokeActionLenderActionSendNotification(t *testing.T) {
 		SendTo:        &[]proapi.ModelActionParamsSendTo{proapi.ModelActionParamsSendToStaff},
 		TemplateLabel: ptr("new-supply-request-notification"),
 	}}
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.NotNil(t, resultData)
@@ -5195,7 +5206,7 @@ func TestHandleInvokeActionLenderActionSendNotification_emailServiceNotReady(t *
 		SendTo:        &[]proapi.ModelActionParamsSendTo{proapi.ModelActionParamsSendToStaff},
 		TemplateLabel: ptr("new-supply-request-notification"),
 	}}
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}, CustomData: data}})
 
 	assert.NotNil(t, resultData)
 	assert.Equal(t, events.EventStatusProblem, status)
@@ -5236,7 +5247,7 @@ func TestHandleInvokeBorrowerActionCancelLocalSupply(t *testing.T) {
 	action := BorrowerActionCancelLocalSupply
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -5270,7 +5281,7 @@ func TestHandleInvokeBorrowerActionCannotSupplyLocally(t *testing.T) {
 	action := BorrowerActionCannotSupplyLocally
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -5369,7 +5380,7 @@ func TestHandleInvokeBorrowerActionFillLocally(t *testing.T) {
 			action := BorrowerActionFillLocally
 
 			status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-				PatronRequestID: patronRequestId,
+				PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 				EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 			})
 
@@ -5429,7 +5440,7 @@ func TestHandleInvokeBorrowerActionFillLocallyCancelsRequestItemWithoutBarcode(t
 	action := BorrowerActionFillLocally
 
 	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{
-		PatronRequestID: patronRequestId,
+		PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true},
 		EventData:       events.EventData{CommonEventData: events.CommonEventData{Action: &action}},
 	})
 
@@ -5464,7 +5475,7 @@ func TestHandleInvokeBorrowerActionSupplyDocument(t *testing.T) {
 	}, nil)
 	action := BorrowerActionSupplyDocument
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{
 		CommonEventData: events.CommonEventData{Action: &action},
 		CustomData: map[string]any{
 			"note":        "Local document ready",
@@ -6424,7 +6435,7 @@ func TestHandleInvokeActionReceiveFullyAcceptedRetrySkipsPickupLookup(t *testing
 	}, nil).Once()
 	action := BorrowerActionReceive
 
-	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: patronRequestId, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+	status, resultData := prAction.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: patronRequestId, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 
 	assert.Equal(t, events.EventStatusSuccess, status)
 	assert.Equal(t, string(BorrowerStateReceived), *resultData.ActionResult.ToState)
@@ -6450,7 +6461,7 @@ func TestPullslipPrintedAndShippingGate(t *testing.T) {
 			repo.On("GetPatronRequestById", patronRequestId).Return(pr, nil)
 			svc := CreatePatronRequestActionService(repo, nil, new(MockEventBus), nil, nil, nil, nil, nil)
 			action := LenderActionPullslipPrinted
-			status, _ := svc.handleInvokeAction(appCtx, events.Event{PatronRequestID: pr.ID, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
+			status, _ := svc.handleInvokeAction(appCtx, events.Event{PatronRequestID: pgtype.Text{String: pr.ID, Valid: true}, EventData: events.EventData{CommonEventData: events.CommonEventData{Action: &action}}})
 			if state == LenderStateShipped {
 				assert.NotEqual(t, events.EventStatusSuccess, status)
 			} else {

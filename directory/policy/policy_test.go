@@ -2,6 +2,7 @@ package policy_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -62,6 +63,14 @@ func TestCompilePolicyTable(t *testing.T) {
 	ill, _ := p.Container("illConfig")
 	require.JSONEq(t, `0`, string(ill.Child("defaultLoanPeriod").OffValue))
 	require.Nil(t, ill.Child("minimumCost").OffValue)
+	require.Equal(t, policy.ListsHide, ill.Child("lendersOfLastResort").Lists, "arrays hide ancestors' arrays by default")
+
+	closures, ok := p.List("closures")
+	require.True(t, ok)
+	require.Equal(t, policy.TypeConsortium, closures.Root)
+	require.Equal(t, policy.ListsMerge, closures.Lists)
+	_, ok = p.List("symbols")
+	require.False(t, ok, "unannotated entry lists do not inherit")
 }
 
 func TestCompileRejectsInvalidAnnotations(t *testing.T) {
@@ -88,6 +97,48 @@ func TestCompileRejectsInvalidAnnotations(t *testing.T) {
 		{"inconsistent unit", func(s *openapi3.T) {
 			s.Components.Schemas["IllConfig"].Value.Properties["iso18626Url"].Value.Extensions["x-inheritance-root"] = "Consortium"
 		}, "merge unit iso18626Peer mixes"},
+		{"unknown lists mode", func(s *openapi3.T) {
+			setExtension(illConfigProperty(s, "lendersOfLastResort"), "x-inherit-lists", "append")
+		}, "x-inherit-lists must be hide or merge"},
+		{"lists on non-array", func(s *openapi3.T) {
+			setExtension(illConfigProperty(s, "minimumCost"), "x-inherit-lists", "merge")
+		}, "illConfig.minimumCost: x-inherit-lists is only supported on arrays"},
+		{"merge in unit", func(s *openapi3.T) {
+			field := illConfigProperty(s, "lendersOfLastResort")
+			setExtension(field, "x-inherit-lists", "merge")
+			setExtension(field, "x-merge-unit", "lenders")
+		}, "x-inherit-lists merge cannot be combined with x-merge-unit"},
+		{"merge with off value", func(s *openapi3.T) {
+			field := illConfigProperty(s, "lendersOfLastResort")
+			setExtension(field, "x-inherit-lists", "merge")
+			setExtension(field, "x-off-value", []any{})
+		}, "x-inherit-lists merge cannot be combined with x-off-value"},
+		{"merge on protected", func(s *openapi3.T) {
+			field := illConfigProperty(s, "lendersOfLastResort")
+			setExtension(field, "x-inherit-lists", "merge")
+			setExtension(field, "x-oapi-codegen-extra-tags", map[string]any{"protected": "true"})
+		}, "x-inherit-lists merge is not supported on protected fields"},
+		{"merge on atomic container", func(s *openapi3.T) {
+			setExtension(s.Components.Schemas["EntryProperties"].Value.Properties["holdingsPolicy"].Value, "x-inherit-lists", "merge")
+		}, "holdingsPolicy: x-inherit-lists merge is not supported on an atomic container"},
+		{"entry list without root", func(s *openapi3.T) {
+			delete(entryProperty(s, "closures").Extensions, "x-inheritance-root")
+		}, "Entry.closures declares policy without x-inheritance-root"},
+		{"entry list editability", func(s *openapi3.T) {
+			setExtension(entryProperty(s, "closures"), "x-editable-on", []any{"Branch"})
+		}, "Entry.closures: x-editable-on is not supported on entry lists"},
+		{"entry list without resolver", func(s *openapi3.T) {
+			setExtension(entryProperty(s, "addresses"), "x-inheritance-root", "Consortium")
+		}, "Entry.addresses: inheritance is not implemented for this entry list"},
+		{"merge on protected entry list", func(s *openapi3.T) {
+			setExtension(entryProperty(s, "closures"), "x-oapi-codegen-extra-tags", map[string]any{"protected": "true"})
+		}, "Entry.closures: x-inherit-lists merge is not supported on protected fields"},
+		{"entry policy on non-array", func(s *openapi3.T) {
+			setExtension(entryProperty(s, "id"), "x-inheritance-root", "Consortium")
+		}, "Entry.id: entry policy is only supported on arrays"},
+		{"variant list annotation", func(s *openapi3.T) {
+			setExtension(s.Components.Schemas["EntryPatch"].Value.Properties["closures"].Value, "x-inherit-lists", "merge")
+		}, "EntryPatch.closures: declare policy on EntryProperties only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec, err := openapi3.NewLoader().LoadFromFile("../api.yaml")
@@ -97,6 +148,27 @@ func TestCompileRejectsInvalidAnnotations(t *testing.T) {
 			require.ErrorContains(t, err, tc.err)
 		})
 	}
+}
+
+func illConfigProperty(s *openapi3.T, name string) *openapi3.Schema {
+	return s.Components.Schemas["IllConfig"].Value.Properties[name].Value
+}
+
+// entryProperty returns a property that the Entry schema declares itself.
+func entryProperty(s *openapi3.T, name string) *openapi3.Schema {
+	for _, member := range s.Components.Schemas["Entry"].Value.AllOf {
+		if property, ok := member.Value.Properties[name]; ok {
+			return property.Value
+		}
+	}
+	panic("Entry property not found: " + name)
+}
+
+func setExtension(schema *openapi3.Schema, name string, value any) {
+	if schema.Extensions == nil {
+		schema.Extensions = map[string]any{}
+	}
+	schema.Extensions[name] = value
 }
 
 func level(entryType string, tenant string, configs string) policy.Level {
@@ -178,6 +250,88 @@ func TestResolveMergeUnitsAndArrays(t *testing.T) {
 	require.Equal(t, map[string]any{"zoom": map[string]any{"address": "z3950"}, "queryConfig": map[string]any{"type": "cql", "title": "t={term}"}},
 		got["catalogConfig"], "the endpoint unit comes from one entry; other fields still inherit")
 	require.Equal(t, map[string]any{"lendersOfLastResort": []any{}}, got["illConfig"], "an empty array blocks inheritance")
+}
+
+// TestResolveMergedContainerList checks x-inherit-lists merge on a container
+// array, here lendersOfLastResort, which the specification does not merge.
+func TestResolveMergedContainerList(t *testing.T) {
+	spec, err := openapi3.NewLoader().LoadFromFile("../api.yaml")
+	require.NoError(t, err)
+	setExtension(illConfigProperty(spec, "lendersOfLastResort"), "x-inherit-lists", "merge")
+	p, err := policy.Compile(spec)
+	require.NoError(t, err)
+	ill, _ := p.Container("illConfig")
+	require.Equal(t, policy.ListsMerge, ill.Child("lendersOfLastResort").Lists)
+
+	lenders := func(symbols ...string) string {
+		items := make([]string, len(symbols))
+		for i, symbol := range symbols {
+			items[i] = `{"authority":"ISIL","symbol":"` + symbol + `"}`
+		}
+		return `{"illConfig": {"lendersOfLastResort": [` + strings.Join(items, ",") + `]}}`
+	}
+	want := func(symbols ...string) map[string]any {
+		items := make([]any, len(symbols))
+		for i, symbol := range symbols {
+			items[i] = map[string]any{"authority": "ISIL", "symbol": symbol}
+		}
+		return map[string]any{"lendersOfLastResort": items}
+	}
+	consortium := level(policy.TypeConsortium, "", lenders("C1", "C2"))
+	institution := level(policy.TypeInstitution, "T", lenders("I1", "C1"))
+	branch := level(policy.TypeBranch, "T", lenders("B1"))
+
+	require.Equal(t, want("C1", "C2"), resolve(t, p, consortium)["illConfig"])
+	require.Equal(t, want("C1", "C2", "I1"), resolve(t, p, institution, consortium)["illConfig"],
+		"ancestors come first and exact duplicates are dropped")
+	require.Equal(t, want("C1", "C2", "I1", "B1"), resolve(t, p, branch, institution, consortium)["illConfig"])
+
+	empty := level(policy.TypeInstitution, "T", lenders())
+	require.Equal(t, want("C1", "C2"), resolve(t, p, empty, consortium)["illConfig"], "an empty array does not block merging")
+	require.Equal(t, want(), resolve(t, p, empty)["illConfig"], "a stored empty array with nothing to merge stays empty")
+	require.Equal(t, want("C1", "C2"), resolve(t, p, level(policy.TypeInstitution, "T", `{"illConfig": {"lendersOfLastResort": null}}`), consortium)["illConfig"])
+	require.NotContains(t, resolve(t, p, level(policy.TypeInstitution, "T", `{"illConfig": {"maxRequestsPerPatron": 1}}`))["illConfig"], "lendersOfLastResort",
+		"nothing stored leaves the list unset")
+
+	_, err = p.Resolve([]policy.Level{level(policy.TypeInstitution, "T", `{"illConfig": {"lendersOfLastResort": {"symbol": "X"}}}`)})
+	require.ErrorContains(t, err, "decode illConfig.lendersOfLastResort")
+}
+
+func resolveList[T any](t *testing.T, field policy.Field, types []string, lists [][]T) []T {
+	t.Helper()
+	result, err := policy.ResolveList(field, types, lists)
+	require.NoError(t, err)
+	return result
+}
+
+func TestResolveList(t *testing.T) {
+	types := []string{policy.TypeBranch, policy.TypeInstitution, policy.TypeConsortium}
+	lists := [][]string{{"B1"}, {"I1", "I2"}, {"C1", "I1"}}
+	merge := policy.Field{Root: policy.TypeConsortium, Lists: policy.ListsMerge}
+	require.Equal(t, []string{"C1", "I1", "I2", "B1"}, resolveList(t, merge, types, lists))
+	require.Equal(t, []string{"C1", "I1"}, resolveList(t, merge, types, [][]string{nil, {}, {"C1", "I1"}}))
+	require.Equal(t, []string{}, resolveList(t, merge, types[:1], [][]string{{}}))
+	require.Nil(t, resolveList(t, merge, types, [][]string{nil, nil, nil}))
+
+	institutionRoot := policy.Field{Root: policy.TypeInstitution, Lists: policy.ListsMerge}
+	require.Equal(t, []string{"I1", "I2", "B1"}, resolveList(t, institutionRoot, types, lists), "merging stops at the inheritance root")
+	require.Equal(t, []string{"B1"}, resolveList(t, policy.Field{Root: policy.RootNone, Lists: policy.ListsMerge}, types, lists))
+
+	hide := policy.Field{Root: policy.TypeConsortium, Lists: policy.ListsHide}
+	require.Equal(t, []string{"B1"}, resolveList(t, hide, types, lists))
+	require.Equal(t, []string{"I1", "I2"}, resolveList(t, hide, types, [][]string{nil, {"I1", "I2"}, {"C1"}}))
+	require.Equal(t, []string{}, resolveList(t, hide, types, [][]string{{}, {"I1"}}), "with hide an empty array blocks inheritance")
+
+	type item struct {
+		Code string
+		Tags map[string]int
+	}
+	maps := [][]item{{{"A", map[string]int{"x": 1, "y": 2}}}, {{"A", map[string]int{"y": 2, "x": 1}}, {"B", nil}}}
+	require.Equal(t, []item{{"A", map[string]int{"x": 1, "y": 2}}, {"B", nil}}, resolveList(t, merge, types, maps),
+		"equal values are duplicates whatever their map order")
+
+	_, err := policy.ResolveList(merge, types, [][]any{{func() {}}})
+	require.ErrorContains(t, err, "encode list item")
 }
 
 func TestResolveOffValuesAfterResolution(t *testing.T) {
