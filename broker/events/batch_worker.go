@@ -145,11 +145,8 @@ func (p *PostgresEventBus) runBatchWorker(work context.Context, event Event, ini
 	}
 	ctx, cancel := context.WithCancel(work)
 	defer cancel()
-	var deadline atomic.Value
-	deadline.Store(initial)
-	leaseDeadline := func() time.Time { return deadline.Load().(time.Time) }
 	claimCtx := context.WithValue(ctx, batchClaimKey{}, new(atomic.Bool))
-	workerCtx := repo.WithBatchWorker(p.batchContext(claimCtx, event.ID), event.ID, leaseDeadline)
+	workerCtx := repo.WithBatchWorker(p.batchContext(claimCtx, event.ID), event.ID)
 	renewDone := make(chan struct{})
 	go func() {
 		defer close(renewDone)
@@ -157,8 +154,8 @@ func (p *PostgresEventBus) runBatchWorker(work context.Context, event Event, ini
 		renewInterval := leaseDuration / 3
 		retryInterval := min(time.Second, leaseDuration/10)
 		delay := renewInterval
+		expires := initial
 		for {
-			expires := leaseDeadline()
 			timer := time.NewTimer(min(delay, time.Until(expires)))
 			select {
 			case <-ctx.Done():
@@ -181,7 +178,7 @@ func (p *PostgresEventBus) runBatchWorker(work context.Context, event Event, ini
 				delay = retryInterval
 				continue
 			}
-			deadline.Store(renewed)
+			expires = renewed
 			delay = renewInterval
 		}
 	}()

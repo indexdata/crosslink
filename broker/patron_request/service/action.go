@@ -26,7 +26,6 @@ import (
 	"github.com/indexdata/crosslink/broker/ncipclientv1"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
-	"github.com/indexdata/crosslink/broker/repo"
 	"github.com/indexdata/crosslink/broker/service"
 	"github.com/indexdata/crosslink/broker/shim"
 	dirapi "github.com/indexdata/crosslink/directory/api"
@@ -2469,9 +2468,7 @@ func (a *PatronRequestActionService) createAndSendEmail(ctx common.ExtendedConte
 	if messageErr != nil {
 		return fmt.Errorf("build email message: %w", messageErr)
 	}
-	sendCtx, cancel := repo.BatchIOContext(ctx)
-	defer cancel()
-	sendErr := email.SendWithContext(sendCtx, a.emailService, from, recipients, raw)
+	sendErr := email.SendWithContext(ctx, a.emailService, from, recipients, raw)
 	if sendErr != nil {
 		return fmt.Errorf("send email: %w", sendErr)
 	}
