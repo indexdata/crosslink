@@ -11,6 +11,21 @@ import (
 )
 
 func TestExportItemsAndPickingState(t *testing.T) {
+	for _, setting := range []struct {
+		name, value, defaultValue string
+	}{
+		{"explicit Symphony", "symphony", "manual"},
+		{"empty override", "", "symphony"},
+		{"whitespace override", "   ", " Symphony "},
+	} {
+		t.Run(setting.name, func(t *testing.T) {
+			testExportItemsAndPickingState(t, setting.value, setting.defaultValue)
+		})
+	}
+}
+
+func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault string) {
+	t.Helper()
 	source, err := os.ReadFile("../../../migration/export-crosslink-open-patron-requests.sql")
 	require.NoError(t, err)
 
@@ -54,6 +69,11 @@ func TestExportItemsAndPickingState(t *testing.T) {
 			rv_item_id text, rv_temporary_item_barcode text, rv_call_number text,
 			rv_name text, rv_date_created timestamp
 		);
+		CREATE TEMP TABLE protocol_audit (
+			pa_id text PRIMARY KEY, pa_patron_request text, pa_protocol_type text,
+			pa_date_created timestamp, pa_response_body text
+		);
+		CREATE TEMP TABLE app_setting (st_key text, st_value text, st_default_value text);
 		CREATE TEMP TABLE status (st_id text PRIMARY KEY, st_code text, st_needs_attention boolean);
 		CREATE TEMP TABLE state_model (sm_id text PRIMARY KEY, sm_shortcode text);
 		CREATE TEMP TABLE state_model_status (sms_state_model text, sms_state text, sms_is_terminal boolean);
@@ -77,10 +97,13 @@ func TestExportItemsAndPickingState(t *testing.T) {
 			('requested', 'requested_from_the_ils'), ('cancelled', 'ils_request_cancelled');
 	`)
 	require.NoError(t, err)
+	_, err = tx.Exec(ctx, "INSERT INTO app_setting VALUES ('host_lms_integration', $1, $2)", settingValue, settingDefault)
+	require.NoError(t, err)
 
 	type exportedItem struct {
 		ID           string `json:"id"`
 		Barcode      string `json:"barcode"`
+		CallNumber   string `json:"callNumber"`
 		LMSRequestID string `json:"lmsRequestId"`
 		ItemID       string `json:"itemId"`
 	}
@@ -102,6 +125,12 @@ func TestExportItemsAndPickingState(t *testing.T) {
 			[]exportedItem{{ID: "volume-3", Barcode: "third", LMSRequestID: "hold"}}},
 		{"cancelled selected volume", "picking", "loan", new("cancelled"), "ITEM_PENDING", nil},
 		{"no usable barcode", "picking", "loan", new("  "), "ITEM_PENDING", nil},
+		{"barcode from current hold", "picking", "loan", new("  "), "SEARCHING",
+			[]exportedItem{{ID: "barcode from current hold:selected-item", Barcode: "32085000000001", CallNumber: "CD781.66", LMSRequestID: "hold"}}},
+		{"audit with another hold", "picking", "loan", nil, "ITEM_PENDING", nil},
+		{"audit with a problem", "picking", "loan", nil, "ITEM_PENDING", nil},
+		{"malformed audit", "picking", "loan", nil, "ITEM_PENDING", nil},
+		{"audit with a cancelled barcode", "picking", "loan", nil, "ITEM_PENDING", nil},
 		{"copy or loan", "picking", "copy-or-loan", nil, "SEARCHING", nil},
 		{"copy", "picking", "copy", nil, "WILL_SUPPLY", nil},
 		{"awaiting pull slip", "pull-slip", "loan", nil, "WILL_SUPPLY", nil},
@@ -127,8 +156,28 @@ func TestExportItemsAndPickingState(t *testing.T) {
 		('volume-5', 'no usable barcode', '  ', NULL),
 		('volume-6', 'selected barcode', '  ', NULL),
 		('volume-7', 'errored loan with a volume', 'seventh', NULL),
-		('volume-8', 'borrowed volume', 'supplier-barcode', NULL);
+			('volume-8', 'borrowed volume', 'supplier-barcode', NULL),
+			('volume-9', 'audit with a cancelled barcode', '32085000000009', 'cancelled');
 		UPDATE request_volume SET rv_temporary_item_barcode = 'temporary' WHERE rv_id = 'volume-8';
+		UPDATE patron_request SET pr_local_call_number = 'CD781.66' WHERE pr_id = 'barcode from current hold';
+
+		INSERT INTO protocol_audit (pa_id, pa_patron_request, pa_protocol_type, pa_date_created, pa_response_body)
+		SELECT audit_id, request_id, 'NCIP', occurred_at::timestamp, format(
+		    '<NCIPMessage xmlns="urn:test:ncip"><RequestItemResponse>%s<UniqueRequestId><RequestIdentifierValue>%s</RequestIdentifierValue></UniqueRequestId><UniqueItemId><ItemIdentifierValue>%s</ItemIdentifierValue></UniqueItemId></RequestItemResponse></NCIPMessage>',
+		    problem, hold_id, barcode)
+		FROM (VALUES
+		    ('older', 'barcode from current hold', '2026-01-01', '', 'hold', 'old-barcode'),
+		    ('current', 'barcode from current hold', '2026-01-02', '', 'hold', ' 32085000000001 '),
+		    ('later', 'barcode from current hold', '2026-01-03', '', 'another-hold', 'wrong-barcode'),
+		    ('other', 'audit with another hold', '2026-01-01', '', 'another-hold', 'wrong-barcode'),
+		    ('failed', 'audit with a problem', '2026-01-01', '<Problem/>', 'hold', 'failed-barcode'),
+		    ('cancelled', 'audit with a cancelled barcode', '2026-01-01', '', 'hold', '32085000000009'),
+		    ('selected-precedence', 'selected barcode', '2026-01-01', '', 'hold', 'audit-barcode'),
+		    ('volume-precedence', 'volume without selected barcode', '2026-01-01', '', 'hold', 'audit-barcode'),
+		    ('pull-slip', 'awaiting pull slip', '2026-01-01', '', 'hold', 'audit-barcode')
+		) AS fixture(audit_id, request_id, occurred_at, problem, hold_id, barcode);
+		INSERT INTO protocol_audit VALUES
+		    ('malformed', 'malformed audit', 'NCIP', '2026-01-01', '<NCIPMessage><RequestItemResponse>');
 	`)
 	require.NoError(t, err)
 	_, err = tx.Exec(ctx, mapStart+setup)
