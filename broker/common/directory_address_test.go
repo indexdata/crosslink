@@ -47,3 +47,46 @@ func TestDirectoryShippingAddressUsesFirstShippingAddressWithComponents(t *testi
 		})
 	}
 }
+
+func TestDirectoryShippingAddressCountry(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		components []dirapi.AddressComponent
+		want       *iso18626.TypeSchemeValuePair
+	}{
+		{name: "code", components: []dirapi.AddressComponent{{Type: "CountryCode", Value: "DK"}}, want: &iso18626.TypeSchemeValuePair{Text: "DK"}},
+		{name: "name without code", components: []dirapi.AddressComponent{{Type: "Country", Value: "Denmark"}}, want: &iso18626.TypeSchemeValuePair{Text: "Denmark"}},
+		{
+			name: "code wins over name",
+			components: []dirapi.AddressComponent{
+				{Type: "Country", Value: "Denmark"},
+				{Type: "CountryCode", Value: "DK"},
+			},
+			want: &iso18626.TypeSchemeValuePair{Text: "DK"},
+		},
+		{name: "empty code falls back to name", components: []dirapi.AddressComponent{{Type: "CountryCode"}, {Type: "Country", Value: "Denmark"}}, want: &iso18626.TypeSchemeValuePair{Text: "Denmark"}},
+		{name: "padded lowercase code is normalized", components: []dirapi.AddressComponent{{Type: "CountryCode", Value: " dk "}, {Type: "Country", Value: "Denmark"}}, want: &iso18626.TypeSchemeValuePair{Text: "DK"}},
+		{name: "invalid code yields to name", components: []dirapi.AddressComponent{{Type: "CountryCode", Value: "GB-ENG"}, {Type: "Country", Value: "England"}}, want: &iso18626.TypeSchemeValuePair{Text: "England"}},
+		{name: "invalid code without name is sent trimmed", components: []dirapi.AddressComponent{{Type: "CountryCode", Value: " Denmark "}}, want: &iso18626.TypeSchemeValuePair{Text: "Denmark"}},
+		{name: "blank name is ignored", components: []dirapi.AddressComponent{{Type: "Country", Value: " "}}},
+		{name: "neither", components: []dirapi.AddressComponent{{Type: "Thoroughfare", Value: "Street"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := dirapi.Entry{Addresses: &[]dirapi.Address{{Type: "Shipping", AddressComponents: &tc.components}}}
+			require.Equal(t, tc.want, DirectoryShippingAddress(entry).Country)
+		})
+	}
+}
+
+func TestDirectoryShippingAddressIgnoresTypesWithoutISO18626Field(t *testing.T) {
+	entry := dirapi.Entry{Addresses: &[]dirapi.Address{{Type: "Shipping", AddressComponents: &[]dirapi.AddressComponent{
+		{Seq: 0, Type: "Department", Value: "ILL Office"},
+		{Seq: 1, Type: "Premise", Value: "Main Building"},
+		{Seq: 2, Type: "Thoroughfare", Value: "Main Street"},
+		{Seq: 3, Type: "PostalCodeOrTown", Value: "Oxford"},
+		{Seq: 7, Type: "PostBox", Value: "PO Box 1"},
+		{Seq: 8, Type: "PostOffice", Value: "Central"},
+		{Seq: 10, Type: "Other", Value: "Loading dock"},
+	}}}}
+	require.Equal(t, iso18626.PhysicalAddress{Line1: "Main Street"}, DirectoryShippingAddress(entry))
+}

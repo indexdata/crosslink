@@ -38,6 +38,26 @@
 - The migration export no longer copies the tenant's NCIP and ILL settings onto
   branches; branches inherit them. Branch records exported by earlier versions keep
   overriding inherited values until they are re-imported or cleared with PATCH `null`.
+- Address components gain the named types `Department`, `Premise`,
+  `PostalCodeOrTown`, `PostBox`, `PostOffice` and `Country`. A component's type
+  now determines its meaning and `seq` only orders components; `Country` is a
+  free-text name and `CountryCode` an ISO 3166-1 alpha-2 code. Migration
+  `031_named_address_components` converts addresses laid out as the earlier
+  Directory UI wrote them, where every component is at its UI position (`Other`
+  at `seq` 0, 1, 3, 7 or 8, `Thoroughfare` 2, `Locality` 4, `AdministrativeArea`
+  5, `PostalCode` 6, `CountryCode` 9): those `Other` components get their named
+  types, and a non-empty `CountryCode` that is not a two-letter code becomes
+  `Country`. Other addresses, including those imported with the earlier
+  migration export, are left unchanged; re-import them with the current export,
+  which replaces an entry's addresses. Two-letter `CountryCode` values are
+  trimmed and upper-cased in every address. The down migration is best effort:
+  named components return to the UI positions even where other components now
+  use them. Deploy it before a Directory UI that writes the new types. The
+  migration export maps each legacy address line type to the same named type
+  and emits `CountryCode` only for country codes (`GB-*` becomes `GB`;
+  `generic` is omitted). The broker sends a two-letter `CountryCode`, trimmed
+  and upper-cased, as the ISO18626 country, falling back to `Country` and then
+  to any other `CountryCode` value.
 
 - Add configurable Evergreen, Horizon, Polaris and Symphony host profiles, including
   catalog identifier transformations and MARC/OPAC availability and loan-policy
