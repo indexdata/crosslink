@@ -29,7 +29,8 @@
 --     barcode in the requester LMS and itemId is the supplier's barcode. A
 --     borrowing request without volumes falls back to pr_selected_item_barcode
 --     as itemId with the request ID as barcode. Lending volumes use rv_item_id
---     as the barcode, with pr_selected_item_barcode as a fallback.
+--     as the barcode, then fall back to pr_selected_item_barcode. Symphony loans
+--     awaiting picking can also use the item ID from the matching NCIP hold.
 --   * Borrowing requests include a synthesized ILL transaction and their rota as
 --     located suppliers. A rota entry without a peer symbol uses its directory
 --     reference directly when it is a symbol; otherwise it uses the first symbol
@@ -458,10 +459,10 @@ SELECT
         WHERE nullif(btrim(volume.rv_item_id), '') IS NOT NULL
           AND volume_status.rdv_value IS DISTINCT FROM 'ils_request_cancelled'
     ) AS items,
-    bool_or(
-        btrim(volume.rv_item_id) = btrim(patron_request.pr_selected_item_barcode)
-        AND volume_status.rdv_value = 'ils_request_cancelled'
-    ) AS selected_barcode_cancelled
+    array_agg(btrim(volume.rv_item_id)) FILTER (
+        WHERE volume_status.rdv_value = 'ils_request_cancelled'
+          AND volume.rv_item_id IS NOT NULL
+    ) AS cancelled_barcodes
 FROM request_volume AS volume
 JOIN patron_request ON patron_request.pr_id = volume.rv_patron_request_fk
 LEFT JOIN refdata_value AS volume_status ON volume_status.rdv_id = volume.rv_status_fk
@@ -474,6 +475,57 @@ WHERE patron_request.pr_is_requester IS NOT TRUE
         AND sms_is_terminal IS FALSE
   )
 GROUP BY patron_request.pr_id;
+
+-- Symphony can return a copy ID when placing a hold even if mod-rs only saves
+-- the hold ID. Parse audit responses once, restricted to loans missing a barcode.
+CREATE TEMP TABLE crosslink_ncip_picking_items ON COMMIT DROP AS
+WITH hold_responses AS MATERIALIZED (
+    SELECT pr.pr_id, btrim(pr.pr_external_hold_request_id) AS hold_id,
+           audit.pa_id, audit.pa_date_created, audit.pa_response_body
+    FROM patron_request AS pr
+    JOIN status ON status.st_id = pr.pr_state_fk
+    JOIN state_model_status
+      ON state_model_status.sms_state_model = pr.pr_state_model_fk
+     AND state_model_status.sms_state = pr.pr_state_fk
+    JOIN refdata_value AS service_type ON service_type.rdv_id = pr.pr_service_type_fk
+    LEFT JOIN crosslink_lending_volumes AS volumes ON volumes.pr_id = pr.pr_id
+    JOIN protocol_audit AS audit
+      ON audit.pa_patron_request = pr.pr_id
+     AND audit.pa_protocol_type = 'NCIP'
+    WHERE pr.pr_is_requester IS NOT TRUE
+      AND status.st_code = 'RES_AWAIT_PICKING'
+      AND state_model_status.sms_is_terminal IS FALSE
+      AND lower(replace(service_type.rdv_value, ' ', '')) = 'loan'
+      AND volumes.items IS NULL
+      AND nullif(btrim(pr.pr_selected_item_barcode), '') IS NULL
+      AND nullif(btrim(pr.pr_external_hold_request_id), '') IS NOT NULL
+      AND audit.pa_response_body LIKE '%RequestItemResponse%'
+      AND EXISTS (
+          SELECT 1 FROM app_setting
+          WHERE st_key = 'host_lms_integration'
+            AND lower(coalesce(
+                nullif(btrim(st_value), ''),
+                nullif(btrim(st_default_value), '')
+            )) = 'symphony'
+      )
+)
+SELECT DISTINCT ON (hold_responses.pr_id)
+    hold_responses.pr_id,
+    btrim(response.item_id) AS barcode
+FROM hold_responses
+CROSS JOIN LATERAL XMLTABLE(
+    '/*[local-name()="NCIPMessage"]/*[local-name()="RequestItemResponse"][not(*[local-name()="Problem"])]'
+    PASSING CASE WHEN xml_is_well_formed_document(hold_responses.pa_response_body)
+                 THEN XMLPARSE(DOCUMENT hold_responses.pa_response_body) END
+    COLUMNS
+        item_id text PATH '(*[local-name()="UniqueItemId"]/*[local-name()="ItemIdentifierValue"])[1]',
+        hold_id text PATH '(*[local-name()="UniqueRequestId"]/*[local-name()="RequestIdentifierValue"])[1]'
+) AS response
+WHERE btrim(response.hold_id) = hold_responses.hold_id
+  AND nullif(btrim(response.item_id), '') IS NOT NULL
+ORDER BY hold_responses.pr_id, hold_responses.pa_date_created DESC NULLS LAST, hold_responses.pa_id DESC;
+
+CREATE UNIQUE INDEX ON crosslink_ncip_picking_items (pr_id);
 
 CREATE TEMP VIEW crosslink_all_open_requests AS
 SELECT
@@ -564,15 +616,19 @@ JOIN state_model_status
  AND state_model_status.sms_state = patron_request.pr_state_fk
 LEFT JOIN crosslink_lending_volumes AS lending_volumes
   ON lending_volumes.pr_id = patron_request.pr_id
+LEFT JOIN crosslink_ncip_picking_items AS ncip_item ON ncip_item.pr_id = patron_request.pr_id
+CROSS JOIN LATERAL (
+    VALUES (coalesce(ncip_item.barcode, patron_request.pr_selected_item_barcode))
+) AS fallback(barcode)
 LEFT JOIN LATERAL (
     SELECT coalesce(
         lending_volumes.items,
         CASE
-            WHEN nullif(btrim(patron_request.pr_selected_item_barcode), '') IS NOT NULL
-             AND lending_volumes.selected_barcode_cancelled IS NOT TRUE
+            WHEN nullif(btrim(fallback.barcode), '') IS NOT NULL
+             AND (btrim(fallback.barcode) = ANY(lending_volumes.cancelled_barcodes)) IS NOT TRUE
             THEN jsonb_build_array(jsonb_strip_nulls(jsonb_build_object(
                 'id', patron_request.pr_id || ':selected-item',
-                'barcode', patron_request.pr_selected_item_barcode,
+                'barcode', fallback.barcode,
                 'callNumber', patron_request.pr_local_call_number,
                 'title', patron_request.pr_title,
                 'lmsRequestId', patron_request.pr_external_hold_request_id,

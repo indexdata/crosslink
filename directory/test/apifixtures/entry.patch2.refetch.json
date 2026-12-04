@@ -7,7 +7,6 @@
   "parent":"00000000-0000-0000-0000-000000000004",
   "endpoints": [
     {
-      "id": "00000000-0000-0000-0000-000000000001",
       "name": "Alternative",
       "type": "ISO18626",
       "address": "https://whatever.host.tld/path"

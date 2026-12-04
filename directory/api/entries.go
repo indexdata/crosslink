@@ -248,7 +248,7 @@ func (f *fieldEntrySymbol) Generate(sc cql.SearchClause, queryArgumentIndex int)
 	}
 }
 
-// buildEntrySQL builds the base SQL query for entries with nested subresources
+// Sort child lists by content so replacing identical rows preserves their read order.
 func buildEntrySQL(whereClause string) string {
 	baseQuery := `
 
@@ -270,24 +270,25 @@ func buildEntrySQL(whereClause string) string {
 		e.time_zone,
 		e.type,
 		e.parent,
-		ARRAY(SELECT row_to_json(s) FROM symbols s WHERE s.owner = e.id ORDER BY s.id) as symbols,
-		ARRAY(SELECT row_to_json(ep) FROM service_endpoints ep WHERE ep.entry = e.id ORDER BY ep.id) as endpoints,
+		ARRAY(SELECT row_to_json(s) FROM symbols s WHERE s.owner = e.id ORDER BY s.authority, s.symbol) as symbols,
+		ARRAY(SELECT row_to_json(ep) FROM service_endpoints ep WHERE ep.entry = e.id ORDER BY ep.type, ep.name, ep.address) as endpoints,
 		ARRAY(
-			SELECT row_to_json(a_with_components)
+			SELECT json_build_object('type', a.type, 'addressComponents', COALESCE(a.components, '[]'))
 			FROM (
 				SELECT
-				a.id,
-				a.type,
-				ARRAY(
-					SELECT row_to_json(ac)
+				address.type,
+				(
+					SELECT jsonb_agg(
+						jsonb_build_object('seq', ac.seq, 'type', ac.type, 'value', ac.value)
+						ORDER BY ac.seq, ac.type, ac.value
+					)
 					FROM address_components ac
-						WHERE ac.address = a.id
-						ORDER BY ac.seq
-				) as "addressComponents"
-			FROM addresses a
-			WHERE a.entry = e.id
-			ORDER BY a.id
-			) a_with_components
+					WHERE ac.address = address.id
+				) as components
+			FROM addresses address
+			WHERE address.entry = e.id
+			) a
+			ORDER BY a.type, a.components
 		) as addresses,
 		ARRAY(
 			SELECT json_build_object(
@@ -585,6 +586,68 @@ func validateLendersOfLastResort(ctx context.Context, queries *db.Queries, lende
 	return "", nil
 }
 
+// createSymbols returns (false, nil) for a duplicate authority/symbol pair.
+func createSymbols(ctx context.Context, queries *db.Queries, entry uuid.UUID, symbols []Symbol) (bool, error) {
+	for _, symbol := range symbols {
+		_, err := queries.CreateSymbol(ctx, db.CreateSymbolParams{
+			Owner:     entry,
+			Symbol:    strings.ToUpper(symbol.Symbol),
+			Authority: strings.ToUpper(symbol.Authority),
+		})
+		if err != nil {
+			var pge *pgconn.PgError
+			if errors.As(err, &pge) && pge.SQLState() == "23505" { //unique_violation
+				slog.InfoContext(ctx, "duplicate symbol rejected", "symbol", symbol.Symbol, "authority", symbol.Authority)
+				return false, nil
+			}
+			return false, fmt.Errorf("failed to create symbol symbol=%v authority=%v: %w", symbol.Symbol, symbol.Authority, err)
+		}
+	}
+	return true, nil
+}
+
+func createEndpoints(ctx context.Context, queries *db.Queries, entry uuid.UUID, endpoints []ServiceEndpoint) error {
+	for _, endpoint := range endpoints {
+		_, err := queries.CreateServiceEndpoint(ctx, db.CreateServiceEndpointParams{
+			Entry:   entry,
+			Name:    endpoint.Name,
+			Type:    endpoint.Type,
+			Address: endpoint.Address,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to create service endpoint name=%v type=%v: %w", endpoint.Name, endpoint.Type, err)
+		}
+	}
+	return nil
+}
+
+func createAddresses(ctx context.Context, queries *db.Queries, entry uuid.UUID, addresses []Address) error {
+	for _, address := range addresses {
+		created, err := queries.CreateAddress(ctx, db.CreateAddressParams{
+			Entry: entry,
+			Type:  string(address.Type),
+		})
+		if err != nil {
+			return fmt.Errorf("failed to create address type=%v: %w", address.Type, err)
+		}
+		if address.AddressComponents == nil {
+			continue
+		}
+		for _, component := range *address.AddressComponents {
+			_, err = queries.CreateAddressComponent(ctx, db.CreateAddressComponentParams{
+				Address: created.ID,
+				Seq:     component.Seq,
+				Type:    string(component.Type),
+				Value:   component.Value,
+			})
+			if err != nil {
+				return fmt.Errorf("failed to create address component type=%v seq=%v: %w", component.Type, component.Seq, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (AddEntryResponseObject, error) {
 
 	authData := auth.GetAuthData(ctx)
@@ -668,62 +731,22 @@ func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (A
 	}
 
 	if request.Body.Symbols != nil {
-		for _, symbol := range *request.Body.Symbols {
-			_, err = qtx.CreateSymbol(ctx, db.CreateSymbolParams{
-				Owner:     insertedEntry.ID,
-				Symbol:    strings.ToUpper(symbol.Symbol),
-				Authority: strings.ToUpper(symbol.Authority),
-			})
-			if err != nil {
-				var pge *pgconn.PgError
-				if errors.As(err, &pge) {
-					if pge.SQLState() == "23505" { //unique_violation
-						slog.InfoContext(ctx, "duplicate symbol rejected", "symbol", symbol.Symbol, "authority", symbol.Authority)
-						return AddEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
-					}
-				}
-				return nil, fmt.Errorf("failed to create symbol symbol=%v authority=%v: %w", symbol.Symbol, symbol.Authority, err)
-			}
+		created, err := createSymbols(ctx, qtx, insertedEntry.ID, *request.Body.Symbols)
+		if err != nil {
+			return nil, err
+		}
+		if !created {
+			return AddEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
 		}
 	}
-
 	if request.Body.Endpoints != nil {
-		for _, endpoint := range *request.Body.Endpoints {
-			_, err = qtx.UpsertServiceEndpoint(ctx, db.UpsertServiceEndpointParams{
-				Entry:   insertedEntry.ID,
-				Name:    endpoint.Name,
-				Type:    endpoint.Type,
-				Address: endpoint.Address,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to create service endpoint name=%v type=%v: %w", endpoint.Name, endpoint.Type, err)
-			}
+		if err := createEndpoints(ctx, qtx, insertedEntry.ID, *request.Body.Endpoints); err != nil {
+			return nil, err
 		}
 	}
-
 	if request.Body.Addresses != nil {
-		for _, address := range *request.Body.Addresses {
-			insertedAddress, err := qtx.UpsertAddress(ctx, db.UpsertAddressParams{
-				Entry: insertedEntry.ID,
-				Type:  string(address.Type),
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to upsert address type=%v: %w", address.Type, err)
-			}
-
-			if address.AddressComponents != nil {
-				for _, component := range *address.AddressComponents {
-					_, err = qtx.CreateAddressComponent(ctx, db.CreateAddressComponentParams{
-						Address: insertedAddress.ID,
-						Seq:     component.Seq,
-						Type:    string(component.Type),
-						Value:   component.Value,
-					})
-					if err != nil {
-						return nil, fmt.Errorf("failed to create address component type=%v seq=%v: %w", component.Type, component.Seq, err)
-					}
-				}
-			}
+		if err := createAddresses(ctx, qtx, insertedEntry.ID, *request.Body.Addresses); err != nil {
+			return nil, err
 		}
 	}
 
@@ -904,159 +927,39 @@ func (a ApiImpl) UpdateEntry(ctx context.Context, request UpdateEntryRequestObje
 		return nil, fmt.Errorf("failed to update entry id=%v: %w", orig.ID, err)
 	}
 
-	if request.Body.Symbols.IsSpecified() && !request.Body.Symbols.IsNull() {
-		reqsyms := request.Body.Symbols.MustGet()
-		// Delete existing symbols not present
-		var patchedSymbols []uuid.UUID
-		for _, symbol := range reqsyms {
-			if symbol.Id != nil {
-				patchedSymbols = append(patchedSymbols, *symbol.Id)
-			}
-		}
-		if len(patchedSymbols) > 0 {
-			err = qtx.DeleteOtherOwnedSymbols(ctx, db.DeleteOtherOwnedSymbolsParams{Owner: orig.ID, Ids: patchedSymbols})
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete other owned symbols entry_id=%v: %w", orig.ID, err)
-			}
-		} else {
-			err = qtx.DeleteAllOwnedSymbols(ctx, orig.ID)
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete all owned symbols entry_id=%v: %w", orig.ID, err)
-			}
-		}
-
-		// The entry is already locked. Restrict updates to its own symbols so
-		// the search trigger never needs to lock another entry after a symbol.
-		for _, symbol := range reqsyms {
-			if symbol.Id == nil {
-				_, err = qtx.CreateSymbol(ctx, db.CreateSymbolParams{
-					Owner: orig.ID, Symbol: strings.ToUpper(symbol.Symbol), Authority: strings.ToUpper(symbol.Authority),
-				})
-			} else {
-				_, err = qtx.UpdateOwnedSymbol(ctx, db.UpdateOwnedSymbolParams{
-					ID: *symbol.Id, Owner: orig.ID, Symbol: strings.ToUpper(symbol.Symbol), Authority: strings.ToUpper(symbol.Authority),
-				})
-				if errors.Is(err, pgx.ErrNoRows) {
-					return UpdateEntry400JSONResponse{badRequest("Symbol ID does not belong to this entry")}, nil
-				}
-			}
-			if err != nil {
-				var pge *pgconn.PgError
-				if errors.As(err, &pge) {
-					if pge.SQLState() == "23505" { //unique_violation
-						slog.InfoContext(ctx, "duplicate symbol rejected", "symbol", symbol.Symbol, "authority", symbol.Authority)
-						return UpdateEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
-					}
-				}
-				return nil, fmt.Errorf("unexpected database error during symbol upsert symbol=%v authority=%v: %w", symbol.Symbol, symbol.Authority, err)
-			}
-		}
-	} else if request.Body.Symbols.IsNull() {
-		err = qtx.DeleteAllOwnedSymbols(ctx, orig.ID)
-		if err != nil {
+	// A list that is present replaces the entry's rows, and null leaves none.
+	if request.Body.Symbols.IsSpecified() {
+		if err := qtx.DeleteAllOwnedSymbols(ctx, orig.ID); err != nil {
 			return nil, fmt.Errorf("failed to delete all owned symbols entry_id=%v: %w", orig.ID, err)
 		}
+		if symbols, ok := patchValue(request.Body.Symbols); ok {
+			created, err := createSymbols(ctx, qtx, orig.ID, *symbols)
+			if err != nil {
+				return nil, err
+			}
+			if !created {
+				return UpdateEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
+			}
+		}
 	}
-
-	if request.Body.Endpoints.IsSpecified() && !request.Body.Endpoints.IsNull() {
-		reqeps := request.Body.Endpoints.MustGet()
-		// Delete existing endpoints not present
-		var patchedEndpoints []uuid.UUID
-		for _, endpoint := range reqeps {
-			if endpoint.Id != nil {
-				patchedEndpoints = append(patchedEndpoints, *endpoint.Id)
-			}
-		}
-		if len(patchedEndpoints) > 0 {
-			err = qtx.DeleteOtherOwnedServiceEndpoints(ctx, db.DeleteOtherOwnedServiceEndpointsParams{Entry: orig.ID, Ids: patchedEndpoints})
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete other owned service endpoints entry_id=%v: %w", orig.ID, err)
-			}
-		} else {
-			err = qtx.DeleteAllOwnedServiceEndpoints(ctx, orig.ID)
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete all owned service endpoints entry_id=%v: %w", orig.ID, err)
-			}
-		}
-
-		// Update/create endpoints
-		for _, endpoint := range reqeps {
-			_, err = qtx.UpsertServiceEndpoint(ctx, db.UpsertServiceEndpointParams{
-				ID:      endpoint.Id,
-				Entry:   orig.ID,
-				Name:    endpoint.Name,
-				Type:    endpoint.Type,
-				Address: endpoint.Address,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to upsert service endpoint name=%v type=%v: %w", endpoint.Name, endpoint.Type, err)
-			}
-		}
-	} else if request.Body.Endpoints.IsNull() {
-		err = qtx.DeleteAllOwnedServiceEndpoints(ctx, orig.ID)
-		if err != nil {
+	if request.Body.Endpoints.IsSpecified() {
+		if err := qtx.DeleteAllOwnedServiceEndpoints(ctx, orig.ID); err != nil {
 			return nil, fmt.Errorf("failed to delete all owned service endpoints entry_id=%v: %w", orig.ID, err)
 		}
+		if endpoints, ok := patchValue(request.Body.Endpoints); ok {
+			if err := createEndpoints(ctx, qtx, orig.ID, *endpoints); err != nil {
+				return nil, err
+			}
+		}
 	}
-
-	if request.Body.Addresses.IsSpecified() && !request.Body.Addresses.IsNull() {
-		reqaddrs := request.Body.Addresses.MustGet()
-		// Delete existing addresses not present
-		var patchedAddresses []uuid.UUID
-		for _, address := range reqaddrs {
-			if address.Id != nil {
-				patchedAddresses = append(patchedAddresses, *address.Id)
-			}
-		}
-		if len(patchedAddresses) > 0 {
-			err = qtx.DeleteOtherOwnedAddresses(ctx, db.DeleteOtherOwnedAddressesParams{Entry: orig.ID, Ids: patchedAddresses})
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete other owned addresses entry_id=%v: %w", orig.ID, err)
-			}
-		} else {
-			err = qtx.DeleteAllOwnedAddresses(ctx, orig.ID)
-			if err != nil {
-				return nil, fmt.Errorf("failed to delete all owned addresses entry_id=%v: %w", orig.ID, err)
-			}
-		}
-
-		// Update/create addresses
-		for _, address := range reqaddrs {
-			insertedAddress, err := qtx.UpsertAddress(ctx, db.UpsertAddressParams{
-				ID:    address.Id,
-				Entry: orig.ID,
-				Type:  string(address.Type),
-			})
-			if err != nil {
-				return nil, fmt.Errorf("failed to upsert address type=%v: %w", address.Type, err)
-			}
-
-			// Handle address components
-			if address.AddressComponents != nil {
-				// Delete all existing components and insert new ones
-				err = qtx.DeleteAllOwnedAddressComponents(ctx, insertedAddress.ID)
-				if err != nil {
-					return nil, fmt.Errorf("failed to delete all owned address components address_id=%v: %w", insertedAddress.ID, err)
-				}
-
-				// Insert new components
-				for _, component := range *address.AddressComponents {
-					_, err = qtx.CreateAddressComponent(ctx, db.CreateAddressComponentParams{
-						Address: insertedAddress.ID,
-						Seq:     component.Seq,
-						Type:    string(component.Type),
-						Value:   component.Value,
-					})
-					if err != nil {
-						return nil, fmt.Errorf("failed to create address component type=%v seq=%v: %w", component.Type, component.Seq, err)
-					}
-				}
-			}
-		}
-	} else if request.Body.Addresses.IsNull() {
-		err = qtx.DeleteAllOwnedAddresses(ctx, orig.ID)
-		if err != nil {
+	if request.Body.Addresses.IsSpecified() {
+		if err := qtx.DeleteAllOwnedAddresses(ctx, orig.ID); err != nil {
 			return nil, fmt.Errorf("failed to delete all owned addresses entry_id=%v: %w", orig.ID, err)
+		}
+		if addresses, ok := patchValue(request.Body.Addresses); ok {
+			if err := createAddresses(ctx, qtx, orig.ID, *addresses); err != nil {
+				return nil, err
+			}
 		}
 	}
 
