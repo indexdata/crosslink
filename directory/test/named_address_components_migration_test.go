@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
+
+const namedAddressComponentsVersion = 31
 
 func TestNamedAddressComponentsMigration(t *testing.T) {
 	ctx := context.Background()
@@ -52,8 +55,17 @@ func TestNamedAddressComponentsMigration(t *testing.T) {
 	}
 
 	exec("CREATE SCHEMA named_address_components_migration_test; SET LOCAL search_path TO named_address_components_migration_test")
-	for version := 1; version <= 29; version++ {
-		exec(readMigration(version, "up"))
+	// Apply every earlier migration, whatever versions precede this one.
+	earlier, err := filepath.Glob("../migrations/*.up.sql")
+	require.NoError(t, err)
+	sort.Strings(earlier)
+	for _, path := range earlier {
+		if filepath.Base(path) >= fmt.Sprintf("%03d_", namedAddressComponentsVersion) {
+			break
+		}
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		exec(string(data))
 	}
 	entry := uuid.New()
 	address := uuid.New()
@@ -78,7 +90,7 @@ func TestNamedAddressComponentsMigration(t *testing.T) {
 	exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, 12, 'CountryCode', ' us ')", address)
 	exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, 13, 'CountryCode', ' ')", address)
 
-	exec(readMigration(30, "up"))
+	exec(readMigration(namedAddressComponentsVersion, "up"))
 	require.Equal(t, []component{
 		{0, "Department", "a department"},
 		{1, "Premise", "b premise"},
@@ -98,7 +110,7 @@ func TestNamedAddressComponentsMigration(t *testing.T) {
 	// Named types written after the migration return to the UI's reserved
 	// Other positions on downgrade.
 	exec("UPDATE address_components SET seq = 20 WHERE address = $1 AND type = 'Premise'", address)
-	exec(readMigration(30, "down"))
+	exec(readMigration(namedAddressComponentsVersion, "down"))
 	require.Equal(t, []component{
 		{0, "Other", "a department"},
 		{1, "Other", "b premise"},

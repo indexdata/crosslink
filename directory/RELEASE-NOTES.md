@@ -42,7 +42,7 @@
   `PostalCodeOrTown`, `PostBox`, `PostOffice` and `Country`. A component's type
   now determines its meaning and `seq` only orders components; `Country` is a
   free-text name and `CountryCode` an ISO 3166-1 alpha-2 code. Migration
-  `030_named_address_components` rewrites the `Other` components at `seq` 0, 1,
+  `031_named_address_components` rewrites the `Other` components at `seq` 0, 1,
   3, 7 and 8 written by the Directory UI to their named types, trims and
   upper-cases two-letter `CountryCode` values, and moves other non-empty
   `CountryCode` values to `Country`. Its down migration is best effort: named
