@@ -42,11 +42,16 @@
   `PostalCodeOrTown`, `PostBox`, `PostOffice` and `Country`. A component's type
   now determines its meaning and `seq` only orders components; `Country` is a
   free-text name and `CountryCode` an ISO 3166-1 alpha-2 code. Migration
-  `031_named_address_components` rewrites the `Other` components at `seq` 0, 1,
-  3, 7 and 8 written by the Directory UI to their named types, trims and
-  upper-cases two-letter `CountryCode` values, and moves other non-empty
-  `CountryCode` values to `Country`. Its down migration is best effort: named
-  components return to those `seq` positions even where other components now
+  `031_named_address_components` converts addresses laid out as the earlier
+  Directory UI wrote them, where every component is at its UI position (`Other`
+  at `seq` 0, 1, 3, 7 or 8, `Thoroughfare` 2, `Locality` 4, `AdministrativeArea`
+  5, `PostalCode` 6, `CountryCode` 9): those `Other` components get their named
+  types, and a non-empty `CountryCode` that is not a two-letter code becomes
+  `Country`. Other addresses, including those imported with the earlier
+  migration export, are left unchanged; re-import them with the current export,
+  which replaces an entry's addresses. Two-letter `CountryCode` values are
+  trimmed and upper-cased in every address. The down migration is best effort:
+  named components return to the UI positions even where other components now
   use them. Deploy it before a Directory UI that writes the new types. The
   migration export maps each legacy address line type to the same named type
   and emits `CountryCode` only for country codes (`GB-*` becomes `GB`;

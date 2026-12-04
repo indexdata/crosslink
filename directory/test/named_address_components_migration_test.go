@@ -68,62 +68,101 @@ func TestNamedAddressComponentsMigration(t *testing.T) {
 		exec(string(data))
 	}
 	entry := uuid.New()
-	address := uuid.New()
 	exec("INSERT INTO entries (id, name, type) VALUES ($1, 'Address migration test', 'Institution')", entry)
-	exec("INSERT INTO addresses (id, entry, type) VALUES ($1, $2, 'Shipping')", address, entry)
-	// Components as the Directory UI wrote them before named types existed.
-	for _, c := range []component{
-		{0, "Other", "a department"},
-		{1, "Other", "b premise"},
-		{2, "Thoroughfare", "c thoroughfare"},
-		{3, "Other", "d postal code or town"},
-		{4, "Locality", "e locality"},
-		{5, "Other", "f unclassified"},
-		{7, "Other", "g post box"},
-		{8, "Other", "h post office"},
-		{9, "CountryCode", "i Denmark"},
-		{10, "CountryCode", "j"},
-	} {
-		exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, $2, $3, $4)", address, c.Seq, c.Type, c.Value)
+
+	cases := []struct {
+		name    string
+		before  []component
+		up      []component
+		down    []component // nil when the down migration leaves the up result unchanged
+		address uuid.UUID
+	}{
+		{
+			name: "UI layout with a country name",
+			before: []component{
+				{0, "Other", "ILL Office"}, {1, "Other", "Main Building"}, {2, "Thoroughfare", "Njalsgade 76"},
+				{3, "Other", "2300 København S"}, {4, "Locality", "København"}, {5, "AdministrativeArea", "Hovedstaden"},
+				{6, "PostalCode", "2300"}, {7, "Other", "PO Box 1"}, {8, "Other", "Central"}, {9, "CountryCode", "Denmark"},
+			},
+			up: []component{
+				{0, "Department", "ILL Office"}, {1, "Premise", "Main Building"}, {2, "Thoroughfare", "Njalsgade 76"},
+				{3, "PostalCodeOrTown", "2300 København S"}, {4, "Locality", "København"}, {5, "AdministrativeArea", "Hovedstaden"},
+				{6, "PostalCode", "2300"}, {7, "PostBox", "PO Box 1"}, {8, "PostOffice", "Central"}, {9, "Country", "Denmark"},
+			},
+			down: []component{
+				{0, "Other", "ILL Office"}, {1, "Other", "Main Building"}, {2, "Thoroughfare", "Njalsgade 76"},
+				{3, "Other", "2300 København S"}, {4, "Locality", "København"}, {5, "AdministrativeArea", "Hovedstaden"},
+				{6, "PostalCode", "2300"}, {7, "Other", "PO Box 1"}, {8, "Other", "Central"}, {9, "CountryCode", "Denmark"},
+			},
+		},
+		{
+			name:   "UI layout with a padded lowercase code",
+			before: []component{{2, "Thoroughfare", "Main Street"}, {9, "CountryCode", " us "}},
+			up:     []component{{2, "Thoroughfare", "Main Street"}, {9, "CountryCode", "US"}},
+		},
+		{
+			name:   "UI layout with a blank code",
+			before: []component{{0, "Other", "ILL Office"}, {9, "CountryCode", " "}},
+			up:     []component{{0, "Department", "ILL Office"}, {9, "CountryCode", " "}},
+			down:   []component{{0, "Other", "ILL Office"}, {9, "CountryCode", " "}},
+		},
+		{
+			// The earlier export kept legacy plugin positions and typed
+			// unnamed lines as Other.
+			name: "earlier export of a North America address",
+			before: []component{
+				{0, "Other", "Mann Library"}, {1, "Thoroughfare", "237 Mann Dr"}, {2, "Locality", "Ithaca"},
+				{3, "AdministrativeArea", "NY"}, {4, "PostalCode", "14853"}, {5, "Other", "United States"},
+				{6, "CountryCode", "US"},
+			},
+			up: []component{
+				{0, "Other", "Mann Library"}, {1, "Thoroughfare", "237 Mann Dr"}, {2, "Locality", "Ithaca"},
+				{3, "AdministrativeArea", "NY"}, {4, "PostalCode", "14853"}, {5, "Other", "United States"},
+				{6, "CountryCode", "US"},
+			},
+		},
+		{
+			name: "earlier export of a generic address",
+			before: []component{
+				{0, "Other", "ILL Office"}, {2, "Thoroughfare", "Njalsgade 76"}, {9, "Other", "Denmark"},
+				{10, "CountryCode", "generic"},
+			},
+			up: []component{
+				{0, "Other", "ILL Office"}, {2, "Thoroughfare", "Njalsgade 76"}, {9, "Other", "Denmark"},
+				{10, "CountryCode", "generic"},
+			},
+		},
+		{
+			name:   "UI address carrying an unrecognised Other",
+			before: []component{{0, "Other", "ILL Office"}, {2, "Thoroughfare", "Main Street"}, {5, "Other", "Loading dock"}},
+			up:     []component{{0, "Other", "ILL Office"}, {2, "Thoroughfare", "Main Street"}, {5, "Other", "Loading dock"}},
+		},
+		{
+			name:   "lowercase code outside the UI layout",
+			before: []component{{1, "Thoroughfare", "Main Street"}, {2, "CountryCode", "dk"}},
+			up:     []component{{1, "Thoroughfare", "Main Street"}, {2, "CountryCode", "DK"}},
+		},
 	}
-	exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, 11, 'CountryCode', 'DK')", address)
-	exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, 12, 'CountryCode', ' us ')", address)
-	exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, 13, 'CountryCode', ' ')", address)
+	for i := range cases {
+		cases[i].address = uuid.New()
+		exec("INSERT INTO addresses (id, entry, type) VALUES ($1, $2, 'Shipping')", cases[i].address, entry)
+		for _, c := range cases[i].before {
+			exec("INSERT INTO address_components (address, seq, type, value) VALUES ($1, $2, $3, $4)",
+				cases[i].address, c.Seq, c.Type, c.Value)
+		}
+	}
 
 	exec(readMigration(namedAddressComponentsVersion, "up"))
-	require.Equal(t, []component{
-		{0, "Department", "a department"},
-		{1, "Premise", "b premise"},
-		{2, "Thoroughfare", "c thoroughfare"},
-		{3, "PostalCodeOrTown", "d postal code or town"},
-		{4, "Locality", "e locality"},
-		{5, "Other", "f unclassified"},
-		{7, "PostBox", "g post box"},
-		{8, "PostOffice", "h post office"},
-		{9, "Country", "i Denmark"},
-		{10, "Country", "j"},
-		{11, "CountryCode", "DK"},
-		{12, "CountryCode", "US"},
-		{13, "CountryCode", " "},
-	}, readComponents(address))
+	for _, tc := range cases {
+		require.Equal(t, tc.up, readComponents(tc.address), tc.name+" after up")
+	}
 
-	// Named types written after the migration return to the UI's reserved
-	// Other positions on downgrade.
-	exec("UPDATE address_components SET seq = 20 WHERE address = $1 AND type = 'Premise'", address)
 	exec(readMigration(namedAddressComponentsVersion, "down"))
-	require.Equal(t, []component{
-		{0, "Other", "a department"},
-		{1, "Other", "b premise"},
-		{2, "Thoroughfare", "c thoroughfare"},
-		{3, "Other", "d postal code or town"},
-		{4, "Locality", "e locality"},
-		{5, "Other", "f unclassified"},
-		{7, "Other", "g post box"},
-		{8, "Other", "h post office"},
-		{9, "CountryCode", "i Denmark"},
-		{10, "CountryCode", "j"},
-		{11, "CountryCode", "DK"},
-		{12, "CountryCode", "US"},
-		{13, "CountryCode", " "},
-	}, readComponents(address))
+	for _, tc := range cases {
+		want := tc.down
+		if want == nil {
+			want = tc.up
+		}
+		require.Equal(t, want, readComponents(tc.address), tc.name+" after down")
+	}
 }
