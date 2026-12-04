@@ -24,8 +24,13 @@
 --     tombstones and residual DELETED-* symbols created by mod-rs
 --     anonymization are omitted.
 --   * service/service_account rows become entry endpoints.
---   * address/address_line rows become entry addresses. addr_country_code is
---     appended as a CountryCode component when one is not already present.
+--   * address/address_line rows become entry addresses. Each legacy line type
+--     becomes the component type of the same name, and seq is kept as the
+--     component order. addr_country_code is appended as a CountryCode
+--     component when it is an ISO 3166-1 alpha-2 code (GB-* subdivisions
+--     become GB; plugin names such as generic are omitted) and no
+--     valid country-code line is already present. A country-code line whose
+--     value is not a two-letter code becomes a Country component.
 --   * The consortium, the owner identified by the psql `owner` variable, and
 --     the owner's direct children are exported. Tenant-local NCIP, Z39.50
 --     target, ILL, and holdings settings are attached to the selected owner.
@@ -946,6 +951,16 @@ entry_records AS (
                     'addressComponents', coalesce(components.items, '[]'::jsonb)
                 ) AS address_record
             FROM address
+            -- addr_country_code holds the legacy address-plugin selector: an
+            -- ISO 3166-1 alpha-2 code, a GB-* subdivision, or the generic
+            -- plugin's name, which is not a country.
+            CROSS JOIN LATERAL (
+                SELECT CASE
+                    WHEN btrim(address.addr_country_code) ~ '^[A-Za-z]{2}$'
+                        THEN upper(btrim(address.addr_country_code))
+                    WHEN btrim(address.addr_country_code) ~* '^GB-[A-Z]{3}$' THEN 'GB'
+                END AS code
+            ) AS address_country
             LEFT JOIN LATERAL (
                 SELECT jsonb_agg(
                     jsonb_build_object('seq', component.seq, 'type', component.type, 'value', component.value)
@@ -956,14 +971,30 @@ entry_records AS (
                         address_line.al_seq::integer AS seq,
                         address_line.al_id AS component_order,
                         CASE lower(btrim(address_line_type.rdv_value))
+                            WHEN 'department' THEN 'Department'
+                            WHEN 'premise' THEN 'Premise'
                             WHEN 'thoroughfare' THEN 'Thoroughfare'
+                            WHEN 'postalcodeortown' THEN 'PostalCodeOrTown'
                             WHEN 'locality' THEN 'Locality'
                             WHEN 'administrativearea' THEN 'AdministrativeArea'
                             WHEN 'postalcode' THEN 'PostalCode'
-                            WHEN 'countrycode' THEN 'CountryCode'
+                            WHEN 'postbox' THEN 'PostBox'
+                            WHEN 'postoffice' THEN 'PostOffice'
+                            WHEN 'country' THEN 'Country'
+                            -- CountryCode holds only ISO 3166-1 alpha-2
+                            -- codes; other values are country names.
+                            WHEN 'countrycode' THEN CASE
+                                WHEN btrim(address_line.al_value) ~ '^[A-Za-z]{2}$' THEN 'CountryCode'
+                                ELSE 'Country'
+                            END
                             ELSE 'Other'
                         END AS type,
-                        address_line.al_value AS value
+                        CASE
+                            WHEN lower(btrim(address_line_type.rdv_value)) = 'countrycode'
+                             AND btrim(address_line.al_value) ~ '^[A-Za-z]{2}$'
+                                THEN upper(btrim(address_line.al_value))
+                            ELSE address_line.al_value
+                        END AS value
                     FROM address_line
                     JOIN refdata_value AS address_line_type
                       ON address_line_type.rdv_id = address_line.al_type_rv_fk
@@ -975,14 +1006,15 @@ entry_records AS (
                         coalesce(max(address_line.al_seq), 0)::integer + 1 AS seq,
                         '~country-code' AS component_order,
                         'CountryCode' AS type,
-                        address.addr_country_code AS value
+                        address_country.code AS value
                     FROM address_line
                     LEFT JOIN refdata_value AS address_line_type
                       ON address_line_type.rdv_id = address_line.al_type_rv_fk
                     WHERE address_line.owner_id = address.addr_id
-                    HAVING nullif(btrim(address.addr_country_code), '') IS NOT NULL
+                    HAVING address_country.code IS NOT NULL
                        AND count(*) FILTER (
                            WHERE lower(btrim(address_line_type.rdv_value)) = 'countrycode'
+                             AND btrim(address_line.al_value) ~ '^[A-Za-z]{2}$'
                        ) = 0
                 ) AS component
             ) AS components ON true

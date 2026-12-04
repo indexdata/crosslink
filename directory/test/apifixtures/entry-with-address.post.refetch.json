@@ -12,7 +12,9 @@
         {"seq": 1, "type": "Locality", "value": "Springfield"},
         {"seq": 2, "type": "AdministrativeArea", "value": "IL"},
         {"seq": 3, "type": "PostalCode", "value": "62701"},
-        {"seq": 4, "type": "CountryCode", "value": "US"}
+        {"seq": 4, "type": "CountryCode", "value": "US"},
+        {"seq": 5, "type": "Premise", "value": "Main Building"},
+        {"seq": 6, "type": "Country", "value": "United States"}
       ]
     },
     {
