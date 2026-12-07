@@ -7,6 +7,12 @@
 -- and CountryCode at 9. Other writers, such as the earlier migration export,
 -- used different positions; their addresses are left unchanged and should be
 -- re-imported with the current export.
+--
+-- The check is by position alone, so another writer's address can still match
+-- by chance. The earlier export appended its CountryCode after the last line,
+-- which rules out almost all of its addresses, but one with no country code
+-- and only Other lines at UI positions is converted as if the UI wrote it: a
+-- North America premise alone at seq 0, for example, becomes Department.
 WITH ui_layout AS (
     SELECT address
     FROM address_components

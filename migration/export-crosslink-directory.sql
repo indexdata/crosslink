@@ -30,7 +30,7 @@
 --     component when it is an ISO 3166-1 alpha-2 code (GB-* subdivisions
 --     become GB; plugin names such as generic are omitted) and no
 --     valid country-code line is already present. A country-code line whose
---     value is not a two-letter code becomes a Country component.
+--     value is neither blank nor a two-letter code becomes a Country component.
 --   * The consortium, the owner identified by the psql `owner` variable, and
 --     the owner's direct children are exported. Tenant-local NCIP, Z39.50
 --     target, ILL, and holdings settings are attached to the selected owner.
@@ -982,9 +982,12 @@ entry_records AS (
                             WHEN 'postoffice' THEN 'PostOffice'
                             WHEN 'country' THEN 'Country'
                             -- CountryCode holds only ISO 3166-1 alpha-2
-                            -- codes; other values are country names.
+                            -- codes; other non-blank values are country
+                            -- names. Blank values stay CountryCode, as
+                            -- Directory migration 031 leaves them.
                             WHEN 'countrycode' THEN CASE
-                                WHEN btrim(address_line.al_value) ~ '^[A-Za-z]{2}$' THEN 'CountryCode'
+                                WHEN btrim(address_line.al_value) ~ '^[A-Za-z]{2}$'
+                                  OR btrim(address_line.al_value) = '' THEN 'CountryCode'
                                 ELSE 'Country'
                             END
                             ELSE 'Other'

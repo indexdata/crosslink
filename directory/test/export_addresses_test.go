@@ -111,6 +111,12 @@ func TestDirectoryExportAddresses(t *testing.T) {
 			want:     []component{{4, "Country", "Denmark"}, {5, "CountryCode", "US"}},
 		},
 		{
+			name: "blank country code line", label: "other", countryCode: "US",
+			lines:    []line{{"countrycode", 4, " "}},
+			wantType: "Other",
+			want:     []component{{4, "CountryCode", " "}, {5, "CountryCode", "US"}},
+		},
+		{
 			name: "no lines", label: "shipping", countryCode: "CA",
 			wantType: "Shipping",
 			want:     []component{{1, "CountryCode", "CA"}},

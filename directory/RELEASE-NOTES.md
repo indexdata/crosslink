@@ -50,14 +50,19 @@
   `Country`. Other addresses, including those imported with the earlier
   migration export, are left unchanged; re-import them with the current export,
   which replaces an entry's addresses. Two-letter `CountryCode` values are
-  trimmed and upper-cased in every address. The down migration is best effort:
-  named components return to the UI positions even where other components now
-  use them. Deploy it before a Directory UI that writes the new types. The
+  trimmed and upper-cased in every address. The check is by position alone, so
+  an earlier-export address with no country code and only `Other` lines at UI
+  positions is also converted. The down migration is best effort: named
+  components return to the UI positions even where other components now use
+  them, and a `Country` becomes `CountryCode` at `seq` 9, or `Other` when the
+  address already has a `CountryCode`. Deploy it before a Directory UI that writes the new types. The
   migration export maps each legacy address line type to the same named type
   and emits `CountryCode` only for country codes (`GB-*` becomes `GB`;
-  `generic` is omitted). The broker sends a two-letter `CountryCode`, trimmed
-  and upper-cased, as the ISO18626 country, falling back to `Country` and then
-  to any other `CountryCode` value.
+  `generic` is omitted; a blank `countrycode` line stays `CountryCode`). The
+  broker sends a two- or three-letter `CountryCode`, trimmed and upper-cased,
+  as the ISO18626 country, reducing a subdivision code such as `GB-ENG` to `GB` and
+  falling back to `Country`; other `CountryCode` values, such as `generic`, are
+  not sent.
 
 - Add configurable Evergreen, Horizon, Polaris and Symphony host profiles, including
   catalog identifier transformations and MARC/OPAC availability and loan-policy

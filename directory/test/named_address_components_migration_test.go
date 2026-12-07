@@ -138,6 +138,20 @@ func TestNamedAddressComponentsMigration(t *testing.T) {
 			up:     []component{{0, "Other", "ILL Office"}, {2, "Thoroughfare", "Main Street"}, {5, "Other", "Loading dock"}},
 		},
 		{
+			// Written by the current UI: the code is kept, so the name
+			// becomes Other on the way down rather than a second code.
+			name:   "country name beside a code",
+			before: []component{{2, "Thoroughfare", "Main Street"}, {9, "Country", "Denmark"}, {10, "CountryCode", "DK"}},
+			up:     []component{{2, "Thoroughfare", "Main Street"}, {9, "Country", "Denmark"}, {10, "CountryCode", "DK"}},
+			down:   []component{{2, "Thoroughfare", "Main Street"}, {9, "Other", "Denmark"}, {10, "CountryCode", "DK"}},
+		},
+		{
+			name:   "country name without a code",
+			before: []component{{1, "Thoroughfare", "Main Street"}, {4, "Country", "Denmark"}},
+			up:     []component{{1, "Thoroughfare", "Main Street"}, {4, "Country", "Denmark"}},
+			down:   []component{{1, "Thoroughfare", "Main Street"}, {9, "CountryCode", "Denmark"}},
+		},
+		{
 			name:   "lowercase code outside the UI layout",
 			before: []component{{1, "Thoroughfare", "Main Street"}, {2, "CountryCode", "dk"}},
 			up:     []component{{1, "Thoroughfare", "Main Street"}, {2, "CountryCode", "DK"}},
