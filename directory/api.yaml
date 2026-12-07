@@ -1343,7 +1343,11 @@ components:
           type: string
           description: Tenant that owns the entry; only consortial administrators may set this field.
         vendor:
-          $ref: '#/components/schemas/EntryVendor'
+          description: Deprecated, use illConfig.iso18626Vendor. This Directory does not store it and rejects a write that sets it.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Vendor
+          allOf:
+            - $ref: '#/components/schemas/EntryVendor'
         phoneNumber:
           type: string
         lmsLocationCode:
@@ -1405,6 +1409,9 @@ components:
               items:
                 $ref: '#/components/schemas/AddressProperties'
             endpoints:
+              description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+              deprecated: true
+              x-deprecated-reason: use illConfig.iso18626Url
               type: array
               items:
                 $ref: '#/components/schemas/ServiceEndpointProperties'
@@ -1595,15 +1602,6 @@ components:
       properties:
         symbol: { type: string, minLength: 1 }
         authority: { type: string, minLength: 1 }
-
-    ImportServiceEndpointProperties:
-      type: object
-      additionalProperties: false
-      required: [name, type, address]
-      properties:
-        name: { type: string }
-        type: { type: string }
-        address: { type: string }
 
     ImportClosureProperties:
       type: object
@@ -1909,7 +1907,7 @@ components:
     ImportEntryDataProperties:
       type: object
       additionalProperties: false
-      required: [name, type, parent, description, organizationId, contactName, email, fromEmail, tenant, vendor, phoneNumber, lmsLocationCode, hrid, timeZone, symbols, endpoints, addresses, closures, lmsConfig, catalogConfig, illConfig, holdingsPolicy]
+      required: [name, type, parent, description, organizationId, contactName, email, fromEmail, tenant, phoneNumber, lmsLocationCode, hrid, timeZone, symbols, addresses, closures, lmsConfig, catalogConfig, illConfig, holdingsPolicy]
       properties:
         name: { type: string, minLength: 1 }
         type: { $ref: '#/components/schemas/EntryType' }
@@ -1921,8 +1919,6 @@ components:
         email: { type: [string, "null"] }
         fromEmail: { type: [string, "null"] }
         tenant: { type: [string, "null"] }
-        vendor:
-          anyOf: [{ $ref: '#/components/schemas/EntryVendor' }, { type: "null" }]
         phoneNumber: { type: [string, "null"] }
         lmsLocationCode: { type: [string, "null"] }
         lendToBorrowRatio:
@@ -1935,9 +1931,6 @@ components:
         symbols:
           type: array
           items: { $ref: '#/components/schemas/ImportSymbolProperties' }
-        endpoints:
-          type: array
-          items: { $ref: '#/components/schemas/ImportServiceEndpointProperties' }
         addresses:
           type: array
           items: { $ref: '#/components/schemas/ImportAddress' }
@@ -2189,6 +2182,9 @@ components:
               x-inheritance-root: Consortium
               x-inherit-lists: merge
             endpoints:
+              description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+              deprecated: true
+              x-deprecated-reason: use illConfig.iso18626Url
               type: array
               items:
                 $ref: '#/components/schemas/ServiceEndpoint'
@@ -2326,11 +2322,11 @@ components:
           description: Minimum cost configured for ILL requests. Omitted or null inherits the parent's value; 0 means no minimum cost.
         iso18626Url:
           type: string
-          description: URL of the ISO18626 service. When set, used instead of an ISO18626 service from endpoints. Branches inherit their institution's URL together with iso18626Vendor; consortium values are not inherited.
+          description: URL of the ISO18626 service. Branches inherit their institution's URL together with iso18626Vendor; consortium values are not inherited.
           x-inheritance-root: Institution
           x-merge-unit: iso18626Peer
         iso18626Vendor:
-          description: ISO18626 service vendor. Used only when iso18626Url is non-empty. Inherited together with iso18626Url.
+          description: ISO18626 service vendor. Without iso18626Url it alone identifies the peer, as for a CrossLink library the broker hosts. Inherited together with iso18626Url.
           allOf:
             - $ref: '#/components/schemas/EntryVendor'
           x-inheritance-root: Institution
@@ -2719,6 +2715,9 @@ components:
           type: [string, "null"]
           description: Tenant that owns the entry; only consortial administrators may modify this field.
         vendor:
+          description: Deprecated, use illConfig.iso18626Vendor. This Directory does not store it and rejects a write that sets it.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Vendor
           anyOf:
             - $ref: '#/components/schemas/EntryVendor'
             - type: "null"
@@ -2763,7 +2762,9 @@ components:
           items:
             $ref: '#/components/schemas/SymbolProperties'
         endpoints:
-          description: Replaces the entry's whole list of service endpoints. Null removes them all.
+          description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Url
           type: [array, "null"]
           items:
             $ref: '#/components/schemas/ServiceEndpointProperties'

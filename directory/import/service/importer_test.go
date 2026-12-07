@@ -175,10 +175,11 @@ func TestImportRejectsMissingAndUnknownProperties(t *testing.T) {
 	tests := map[string]string{
 		"missing entry field": strings.Replace(validEntryRecord(), `,"timeZone":null`, "", 1),
 		"unknown envelope":    strings.Replace(validTierRecord(), `"type":"tier"`, `"type":"tier","secret":"do-not-echo"`, 1),
-		"null collection":     strings.Replace(validEntryRecord(), `"endpoints":[]`, `"endpoints":null`, 1),
+		"null collection":     strings.Replace(validEntryRecord(), `"addresses":[]`, `"addresses":null`, 1),
 		"missing child field": strings.Replace(
-			strings.Replace(validEntryRecord(), `"endpoints":[]`, `"endpoints":[{"name":"ISO","type":"ISO18626","address":"https://example.test"}]`, 1),
-			`,"address":"https://example.test"`, "", 1),
+			strings.Replace(validEntryRecord(), `"closures":[]`, `"closures":[{"startDate":"2026-12-24","endDate":"2026-12-26","reason":"Holiday"}]`, 1),
+			`,"reason":"Holiday"`, "", 1),
+		"removed endpoints property": strings.Replace(validEntryRecord(), `"addresses":[]`, `"endpoints":[],"addresses":[]`, 1),
 		"missing config field": strings.Replace(
 			strings.Replace(validEntryRecord(), `"illConfig":null`, validILLConfig(), 1),
 			`,"supplierPatronPattern":null`, "", 1),
@@ -414,7 +415,7 @@ func TestImportRecordLimitIsExact(t *testing.T) {
 }
 
 func validEntryRecord() string {
-	return `{"type":"entry","key":"d6ed641d-4f2e-43f2-b78d-1e24818c884b","data":{"name":"Library","type":"Institution","parent":null,"description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"vendor":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"ABC"}],"endpoints":[],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}`
+	return `{"type":"entry","key":"d6ed641d-4f2e-43f2-b78d-1e24818c884b","data":{"name":"Library","type":"Institution","parent":null,"description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"ABC"}],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}`
 }
 
 func validTierRecord() string {

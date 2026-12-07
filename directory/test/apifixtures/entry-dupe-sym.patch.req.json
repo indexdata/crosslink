@@ -5,6 +5,5 @@
   "type":"Institution",
   "symbols": [
     {"authority":"TEST", "symbol":"ANINST"}
-  ],
-  "endpoints": null
+  ]
 }

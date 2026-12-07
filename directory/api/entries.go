@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,7 +14,6 @@ import (
 	"github.com/indexdata/cql-go/pgcql"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/oapi-codegen/nullable"
 
 	"github.com/indexdata/crosslink/directory/auth"
 	"github.com/indexdata/crosslink/directory/db"
@@ -35,15 +35,20 @@ func canSeeSensitiveEntry(authData *auth.AuthData, tenant *string) bool {
 		(authData.HasRole(auth.InstitutionalAdminRole) && isOwnedEntry(authData, tenant))
 }
 
-func maybeUpdateEntryVendor(cur *string, patch nullable.Nullable[EntryVendor]) *string {
-	if !patch.IsSpecified() {
-		return cur
+// deprecatedEntryWrite reports a request that sets the deprecated
+// endpoints or top-level vendor. The spec keeps both for other Directory
+// implementations, but this one stores neither. Null is accepted, because it
+// asks for what is already true.
+func deprecatedEntryWrite(supplied map[string]json.RawMessage) string {
+	for _, field := range []struct{ name, replacement string }{
+		{"endpoints", "illConfig.iso18626Url"},
+		{"vendor", "illConfig.iso18626Vendor"},
+	} {
+		if value, ok := supplied[field.name]; ok && string(value) != "null" {
+			return field.name + " is deprecated and not stored; use " + field.replacement
+		}
 	}
-	if patch.IsNull() {
-		return nil
-	}
-	value := string(patch.MustGet())
-	return &value
+	return ""
 }
 
 // scanEntryRow scans one entry. It also returns the entry's stored
@@ -58,7 +63,6 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 		email             *string
 		fromEmail         *string
 		tenant            *string
-		vendor            *string
 		phoneNumber       *string
 		lmsLocationCode   *string
 		lendToBorrowRatio *string
@@ -68,7 +72,6 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 		entryType         *string
 		parent            *uuid.UUID
 		symbolsJSON       [][]byte
-		endpointsJSON     [][]byte
 		addressesJSON     [][]byte
 		tiersJSON         [][]byte
 		networksJSON      [][]byte
@@ -76,8 +79,8 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 		totalCount        int
 	)
 
-	if err := rows.Scan(&id, &name, &description, &organizationId, &contactName, &email, &fromEmail, &tenant, &vendor, &phoneNumber,
-		&lmsLocationCode, &lendToBorrowRatio, &configs, &hrid, &timeZone, &entryType, &parent, &symbolsJSON, &endpointsJSON,
+	if err := rows.Scan(&id, &name, &description, &organizationId, &contactName, &email, &fromEmail, &tenant, &phoneNumber,
+		&lmsLocationCode, &lendToBorrowRatio, &configs, &hrid, &timeZone, &entryType, &parent, &symbolsJSON,
 		&addressesJSON, &tiersJSON, &networksJSON, &closuresJSON, &totalCount); err != nil {
 		return Entry{}, nil, 0, err
 	}
@@ -85,11 +88,6 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 	symbols, err := unmarshalJSONArray[Symbol](symbolsJSON)
 	if err != nil {
 		return Entry{}, nil, 0, fmt.Errorf("unmarshalling symbols: %w", err)
-	}
-
-	endpoints, err := unmarshalJSONArray[ServiceEndpoint](endpointsJSON)
-	if err != nil {
-		return Entry{}, nil, 0, fmt.Errorf("unmarshalling endpoints: %w", err)
 	}
 
 	addresses, err := unmarshalJSONArray[Address](addressesJSON)
@@ -116,11 +114,6 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 	var symbolsPtr *[]Symbol
 	if len(symbols) > 0 {
 		symbolsPtr = &symbols
-	}
-
-	var endpointsPtr *[]ServiceEndpoint
-	if len(endpoints) > 0 {
-		endpointsPtr = &endpoints
 	}
 
 	var addressesPtr *[]Address
@@ -161,13 +154,11 @@ func scanEntryRow(rows pgx.Rows) (Entry, storedconfig.Configs, int, error) {
 		PhoneNumber:       phoneNumber,
 		Parent:            parent,
 		Symbols:           symbolsPtr,
-		Endpoints:         endpointsPtr,
 		Addresses:         addressesPtr,
 		Closures:          closuresPtr,
 		Tiers:             tiersPtr,
 		Networks:          networksPtr,
 		TimeZone:          timeZone,
-		Vendor:            (*EntryVendor)(vendor),
 	}
 	if err := applyConfigs(&entry, configs); err != nil {
 		return Entry{}, nil, 0, err
@@ -261,7 +252,6 @@ func buildEntrySQL(whereClause string) string {
 		e.email,
 		e.from_email,
 		e.tenant,
-		e.vendor,
 		e.phone_number,
 		e.lms_location_code,
 		e.lend_to_borrow_ratio,
@@ -271,7 +261,6 @@ func buildEntrySQL(whereClause string) string {
 		e.type,
 		e.parent,
 		ARRAY(SELECT row_to_json(s) FROM symbols s WHERE s.owner = e.id ORDER BY s.authority, s.symbol) as symbols,
-		ARRAY(SELECT row_to_json(ep) FROM service_endpoints ep WHERE ep.entry = e.id ORDER BY ep.type, ep.name, ep.address) as endpoints,
 		ARRAY(
 			SELECT json_build_object('type', a.type, 'addressComponents', COALESCE(a.components, '[]'))
 			FROM (
@@ -606,21 +595,6 @@ func createSymbols(ctx context.Context, queries *db.Queries, entry uuid.UUID, sy
 	return true, nil
 }
 
-func createEndpoints(ctx context.Context, queries *db.Queries, entry uuid.UUID, endpoints []ServiceEndpoint) error {
-	for _, endpoint := range endpoints {
-		_, err := queries.CreateServiceEndpoint(ctx, db.CreateServiceEndpointParams{
-			Entry:   entry,
-			Name:    endpoint.Name,
-			Type:    endpoint.Type,
-			Address: endpoint.Address,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create service endpoint name=%v type=%v: %w", endpoint.Name, endpoint.Type, err)
-		}
-	}
-	return nil
-}
-
 func createAddresses(ctx context.Context, queries *db.Queries, entry uuid.UUID, addresses []Address) error {
 	for _, address := range addresses {
 		created, err := queries.CreateAddress(ctx, db.CreateAddressParams{
@@ -694,6 +668,9 @@ func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (A
 	if err != nil {
 		return nil, fmt.Errorf("failed to read request body properties: %w", err)
 	}
+	if message := deprecatedEntryWrite(supplied); message != "" {
+		return AddEntry400JSONResponse{badRequest(message)}, nil
+	}
 	violation, err := a.checkConfigWrite(string(entryType), supplied, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check configuration editability: %w", err)
@@ -718,10 +695,6 @@ func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (A
 		LendToBorrowRatio: request.Body.LendToBorrowRatio,
 		Hrid:              request.Body.Hrid,
 	}
-	if request.Body.Vendor != nil {
-		vendor := string(*request.Body.Vendor)
-		toInsert.Vendor = &vendor
-	}
 	insertedEntry, err := qtx.CreateEntry(ctx, toInsert)
 	if isUniqueConstraintViolation(err, "entries_hrid_key") {
 		return AddEntry409JSONResponse{Error: "An entry with this hrid already exists"}, nil
@@ -737,11 +710,6 @@ func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (A
 		}
 		if !created {
 			return AddEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
-		}
-	}
-	if request.Body.Endpoints != nil {
-		if err := createEndpoints(ctx, qtx, insertedEntry.ID, *request.Body.Endpoints); err != nil {
-			return nil, err
 		}
 	}
 	if request.Body.Addresses != nil {
@@ -880,6 +848,9 @@ func (a ApiImpl) UpdateEntry(ctx context.Context, request UpdateEntryRequestObje
 	if err != nil {
 		return nil, fmt.Errorf("failed to read request body properties: %w", err)
 	}
+	if message := deprecatedEntryWrite(supplied); message != "" {
+		return UpdateEntry400JSONResponse{badRequest(message)}, nil
+	}
 	violation, err := a.checkConfigWrite(resultingType, supplied, orig.Configs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to check configuration editability: %w", err)
@@ -909,7 +880,6 @@ func (a ApiImpl) UpdateEntry(ctx context.Context, request UpdateEntryRequestObje
 		Email:             maybeUpdateCol(orig.Email, request.Body.Email),
 		FromEmail:         maybeUpdateCol(orig.FromEmail, request.Body.FromEmail),
 		Tenant:            maybeUpdateCol(orig.Tenant, request.Body.Tenant),
-		Vendor:            maybeUpdateEntryVendor(orig.Vendor, request.Body.Vendor),
 		PhoneNumber:       maybeUpdateCol(orig.PhoneNumber, request.Body.PhoneNumber),
 		Parent:            maybeUpdateCol(orig.Parent, request.Body.Parent),
 		LmsLocationCode:   maybeUpdateCol(orig.LmsLocationCode, request.Body.LmsLocationCode),
@@ -939,16 +909,6 @@ func (a ApiImpl) UpdateEntry(ctx context.Context, request UpdateEntryRequestObje
 			}
 			if !created {
 				return UpdateEntry400JSONResponse{badRequest("Duplicate symbol")}, nil
-			}
-		}
-	}
-	if request.Body.Endpoints.IsSpecified() {
-		if err := qtx.DeleteAllOwnedServiceEndpoints(ctx, orig.ID); err != nil {
-			return nil, fmt.Errorf("failed to delete all owned service endpoints entry_id=%v: %w", orig.ID, err)
-		}
-		if endpoints, ok := patchValue(request.Body.Endpoints); ok {
-			if err := createEndpoints(ctx, qtx, orig.ID, *endpoints); err != nil {
-				return nil, err
 			}
 		}
 	}

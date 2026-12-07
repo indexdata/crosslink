@@ -226,6 +226,23 @@ func TestLookupIgnoresIllConfigVendorWithoutUrl(t *testing.T) {
 	}
 }
 
+func TestLookupUsesIllConfigVendorWithoutAnyUrl(t *testing.T) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"items":[{"name":"Peer","vendor":"Alma","illConfig":{"iso18626Vendor":"CrossLink"},"symbols":[{"authority":"ISIL","symbol":"PEER"}]}]}`))
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	entries, _, err := createDirectoryAdapter(server.URL).Lookup(createLookupCtx(), adapter.DirectoryLookupParams{Symbols: []string{"ISIL:PEER"}})
+	assert.NoError(t, err)
+	if assert.Len(t, entries, 1) {
+		assert.Empty(t, entries[0].URL)
+		assert.Equal(t, dirapi.CrossLink, entries[0].Vendor)
+		assert.Equal(t, common.BrokerModeTransparent, entries[0].BrokerMode)
+	}
+}
+
 func TestLookupDoesNotMixEntryVendorWithIllConfigUrl(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

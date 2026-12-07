@@ -130,8 +130,8 @@ directory; only one consortium entry is allowed. For an existing directory,
 use its consortium UUID and choose the appropriate conflict policy.
 
 ```ndjson
-{"type":"entry","key":"00000000-0000-0000-0000-000000000001","data":{"name":"Example consortium","type":"Consortium","parent":null,"description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"vendor":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"EXAMPLE-CON"}],"endpoints":[],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}
-{"type":"entry","key":"00000000-0000-0000-0000-000000000002","data":{"name":"Example library","type":"Institution","parent":"00000000-0000-0000-0000-000000000001","description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"vendor":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"EXAMPLE-LIB"}],"endpoints":[],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}
+{"type":"entry","key":"00000000-0000-0000-0000-000000000001","data":{"name":"Example consortium","type":"Consortium","parent":null,"description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"EXAMPLE-CON"}],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}
+{"type":"entry","key":"00000000-0000-0000-0000-000000000002","data":{"name":"Example library","type":"Institution","parent":"00000000-0000-0000-0000-000000000001","description":null,"organizationId":null,"contactName":null,"email":null,"fromEmail":null,"tenant":null,"phoneNumber":null,"lmsLocationCode":null,"hrid":null,"timeZone":null,"symbols":[{"authority":"ISIL","symbol":"EXAMPLE-LIB"}],"addresses":[],"closures":[],"lmsConfig":null,"catalogConfig":null,"illConfig":null,"holdingsPolicy":null}}
 {"type":"tier","key":{"consortium":"00000000-0000-0000-0000-000000000001","name":"Standard loan"},"data":{"level":"standard","type":"loan","cost":0,"entries":["00000000-0000-0000-0000-000000000002"]}}
 {"type":"network","key":{"consortium":"00000000-0000-0000-0000-000000000001","name":"Main network"},"data":{"reciprocal":true,"entries":[{"entry":"00000000-0000-0000-0000-000000000002","priority":1}]}}
 ```
@@ -203,7 +203,7 @@ leaves all four resources unchanged. With `update`, changing the network's
 priority to `5` replaces that library's priority with `5`.
 
 Updates synchronize complete aggregates, rather than patching individual fields.
-For entries, submitted symbols, endpoints, addresses, closures, and configurations
+For entries, submitted symbols, addresses, closures, and configurations
 replace the existing values; closure IDs can change. An empty collection
 removes its existing contents, and a `null` configuration removes that
 configuration. Entry imports do not change tier or network memberships; import
@@ -279,11 +279,11 @@ Run `make generate` before invoking `go build` or `go test` directly.
 See [Host LMS and catalog profiles](host-profiles.md) for `lmsConfig.vendor`,
 `catalogConfig.profile`, precedence, parser overrides, diagnostics and migration.
 
-## Directory entry symbols, endpoints and addresses
+## Directory entry symbols and addresses
 
-Symbols, service endpoints and addresses have no IDs in the API. A symbol is
+Symbols and addresses have no IDs in the API. A symbol is
 identified by its authority and symbol, and that pair is unique across the
-directory. A PATCH that includes `symbols`, `endpoints` or `addresses` replaces
+directory. A PATCH that includes `symbols` or `addresses` replaces
 the whole list, and `null` or `[]` empties it. A symbol that is listed twice or
 held by another entry returns HTTP 400 and rolls back the entire PATCH.
 
@@ -293,6 +293,14 @@ part of the API.
 Application writes lock the owner entry before modifying its symbols. Direct
 SQL maintenance must follow the same order; the search trigger alone cannot
 prevent deadlocks caused by acquiring these locks in the opposite order.
+
+## ISO18626 peer
+
+An entry's ISO18626 peer is `illConfig.iso18626Url` with `illConfig.iso18626Vendor`.
+The API schema still lists the entry's `endpoints` and top-level `vendor`, marked
+deprecated, because other Directory implementations serve them and the broker
+falls back to them. This Directory does not store either. A create or PATCH that
+sets one returns HTTP 400, and imports do not accept them.
 
 ## Directory entry searches
 

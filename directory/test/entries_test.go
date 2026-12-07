@@ -304,17 +304,33 @@ func TestEntryCases(t *testing.T) {
 			},
 		},
 		{
-			name:        "PATCH entry endpoints to null",
+			name:        "PATCH entry endpoints to null is accepted",
 			method:      http.MethodPatch,
 			endpoint:    "/entries/by-id/00000000-0000-0000-0000-000000000002",
 			status:      http.StatusNoContent,
 			body:        `{"endpoints": null}`,
 			addlHeaders: institutionPermissionHeaders,
+		},
+		{
+			name:        "PATCH entry vendor is rejected",
+			method:      http.MethodPatch,
+			endpoint:    "/entries/by-id/00000000-0000-0000-0000-000000000002",
+			status:      http.StatusBadRequest,
+			body:        `{"vendor": "CrossLink"}`,
+			addlHeaders: institutionPermissionHeaders,
 			resFunc: func(res *http.Response, data string) bool {
-				var count int
-				err := dbpool.QueryRow(context.Background(),
-					"SELECT COUNT(*) FROM service_endpoints WHERE entry = '00000000-0000-0000-0000-000000000002'").Scan(&count)
-				return err == nil && count == 0
+				return strings.Contains(data, "vendor is deprecated and not stored; use illConfig.iso18626Vendor")
+			},
+		},
+		{
+			name:        "POST entry with endpoints is rejected",
+			method:      http.MethodPost,
+			endpoint:    "/entries",
+			status:      http.StatusBadRequest,
+			body:        `{"name":"Test","endpoints":[{"name":"Primary","type":"ISO18626","address":"https://some.host.tld/path"}]}`,
+			addlHeaders: consortiumPermissionHeaders,
+			resFunc: func(res *http.Response, data string) bool {
+				return strings.Contains(data, "endpoints is deprecated and not stored; use illConfig.iso18626Url")
 			},
 		},
 		{
@@ -896,7 +912,6 @@ func TestEntryDirectoryContractFieldsAndCatalogConfig(t *testing.T) {
 		"description":"Contract description",
 		"hrid":"contract-hrid",
 		"tenant":"contract-tenant",
-		"vendor":"CrossLink",
 		"illConfig":{
 			"iso18626Url":"https://iso.example.org/iso18626",
 			"iso18626Vendor":"ReShare",
@@ -986,7 +1001,7 @@ func TestEntryDirectoryContractFieldsAndCatalogConfig(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &entry); err != nil {
 		t.Fatalf("failed to parse entry response: %v", err)
 	}
-	if entry["email"] != "contact@example.org" || entry["fromEmail"] != "from@example.org" || entry["tenant"] != "contract-tenant" || entry["vendor"] != "CrossLink" || entry["description"] != "Contract description" || entry["hrid"] != "contract-hrid" {
+	if entry["email"] != "contact@example.org" || entry["fromEmail"] != "from@example.org" || entry["tenant"] != "contract-tenant" || entry["description"] != "Contract description" || entry["hrid"] != "contract-hrid" {
 		t.Fatalf("new entry fields not preserved: %#v", entry)
 	}
 	illConfig := entry["illConfig"].(map[string]any)

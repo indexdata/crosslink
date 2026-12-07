@@ -2,7 +2,7 @@
 
 This document describes how `export-crosslink-directory.sql` converts a
 mod-rs tenant directory into CrossLink directory-import NDJSON. It covers
-directory entries, symbols, endpoints, addresses, tenant-local integration
+directory entries, symbols, addresses, tenant-local integration
 settings, holdings policies, generated tiers, and the generated network.
 
 CrossLink field paths below are relative to the relevant NDJSON record. For
@@ -22,7 +22,6 @@ the trimmed `st_default_value` when necessary.
 | `directory_entry.de_phone_number` | `data.phoneNumber` | Copied directly. |
 | `directory_entry.de_lms_location_code` | `data.lmsLocationCode` | Copied directly. |
 | Entry custom text property `policy.ill.InstitutionalLoanToBorrowRatio` | `data.lendToBorrowRatio` | Copied unchanged for each selected entry; missing properties become `null`. Invalid ratios or multiple matching properties stop export before NDJSON output. |
-| Entry matched by the psql `owner` variable | `data.vendor` | Set to `ReShare` for the matched local entry, and for mpals institutions in `mode=mpals`; otherwise `null`. |
 | psql `tenant` variable, or the current schema name without its `_mod_rs` suffix | `data.tenant` | Set to the FOLIO tenant ID for the matched local entry and its direct branches; otherwise `null`. A missing or invalid tenant ID stops export before NDJSON output. In `mode=mpals`, see [Institutions without a tenant](#institutions-without-a-tenant-mpals). |
 | `directory_entry_tag` joined to `tag.norm_value` | Record inclusion | Entries tagged `deleted`, case-insensitively, are excluded. |
 
@@ -40,18 +39,13 @@ before their children.
 
 The exporter rejects duplicate normalized `{authority, symbol}` combinations because symbols remain globally unique metadata in the target directory.
 
-## Endpoints
+## Services
 
-| mod-rs source | CrossLink field | Mapping |
-| --- | --- | --- |
-| `service.se_name` | `data.endpoints[].name` | Copied directly. |
-| `refdata_value.rdv_value` through `service.se_type_fk` | `data.endpoints[].type` | Copied directly. |
-| `service.se_address` | `data.endpoints[].address` | Copied directly. |
-| `service_account.sa_account_holder` | Endpoint ownership | Associates the service with its directory entry. |
-| `service_account.sa_service` | Endpoint service | Joins the account to the service record. |
-
-Duplicate endpoint objects are removed. Endpoint name, type, and address must
-all be nonblank.
+Only `ISO18626` services are exported, as the ISO18626 peer in
+`data.illConfig` of the local entry and of mpals institutions. See
+[ILL configuration](#ill-configuration). Other services, and the services of
+other entries, are not exported. An `ISO18626` service with a blank address
+stops export before NDJSON output.
 
 ## Addresses
 
@@ -98,7 +92,6 @@ tenant exports.
 | --- | --- | --- |
 | `Institution` entries with an ISIL symbol and no symbol in `tenant_symbols`, plus their direct branches | Record inclusion | Institutions without symbols are excluded. |
 | First ISIL symbol of the institution, by symbol priority | `data.tenant` | The country prefix is removed and the rest lowercased: `ISIL:US-MNALETI` becomes `mnaleti`. Branches take their institution's tenant. Invalid or duplicate tenants stop export before NDJSON output. |
-| Selected institution | `data.vendor` | Set to `ReShare`. |
 | First `service.se_address` whose normalized service type is `ISO18626` | `data.illConfig.iso18626Url` | Emitted with `iso18626Vendor` `ReShare` so that CrossLink can reach the institution. Tenant policy values and ILL lists are not included. |
 
 `lmsConfig`, `catalogConfig`, and `holdingsPolicy` are `null` for these
@@ -312,7 +305,7 @@ profile. The exporter supplies the following fixed values.
 | `data.illConfig.noteFieldSeparator` | `null` |
 | `data.illConfig.supplierPatronPattern` | `null` |
 
-Missing symbols, endpoints, addresses, and holdings-policy collections are
+Missing symbols, addresses, and holdings-policy collections are
 exported as empty arrays. Missing optional configuration objects are exported
 as `null`.
 
