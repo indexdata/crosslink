@@ -735,6 +735,30 @@ func TestPeersCRUD(t *testing.T) {
 	}
 }
 
+func TestPeersOkapiRoutesHideProtectedValues(t *testing.T) {
+	secret := "peer-ncip-secret"
+	toCreate := oapi.Peer{
+		Id:            uuid.New().String(),
+		Name:          "Protected peer",
+		Url:           "https://url.com",
+		Symbols:       []string{"ISIL:PROTECTED"},
+		RefreshPolicy: oapi.Never,
+		CustomData:    &dirapi.Entry{Name: "Protected", LmsConfig: &dirapi.LmsConfig{FromAgencyAuthentication: &secret}},
+	}
+	jsonBytes, err := json.Marshal(toCreate)
+	assert.NoError(t, err)
+	httpRequest(t, "POST", "/peers", jsonBytes, "", http.StatusCreated)
+	defer httpRequest(t, "DELETE", "/peers/"+toCreate.Id, nil, "", http.StatusNoContent)
+
+	for _, path := range []string{"/peers/" + toCreate.Id, "/peers?cql=" + url.QueryEscape("symbol any ISIL:PROTECTED")} {
+		assert.Contains(t, string(getResponseBody(t, path)), secret, path)
+		hidden := string(getResponseBody(t, "/broker"+path))
+		assert.Contains(t, hidden, toCreate.Id, path)
+		assert.Contains(t, hidden, `"name":"Protected"`, path)
+		assert.NotContains(t, hidden, secret, path)
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	tests := []struct {
 		name     string
