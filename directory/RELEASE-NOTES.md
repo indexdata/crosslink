@@ -59,10 +59,11 @@
   migration export maps each legacy address line type to the same named type
   and emits `CountryCode` only for country codes (`GB-*` becomes `GB`;
   `generic` is omitted; a blank `countrycode` line stays `CountryCode`). The
-  broker sends a two- or three-letter `CountryCode`, trimmed and upper-cased,
-  as the ISO18626 country, reducing a subdivision code such as `GB-ENG` to `GB` and
-  falling back to `Country`; other `CountryCode` values, such as `generic`, are
-  not sent.
+  broker sends a `CountryCode` that is a recognized ISO 3166-1 alpha-2 or
+  alpha-3 country code, trimmed and upper-cased, as the ISO18626 country,
+  reducing a subdivision code such as `GB-ENG` to `GB` and falling back to
+  `Country`; other `CountryCode` values, such as `generic` or a placeholder
+  like `nil`, are not sent.
 
 - Add configurable Evergreen, Horizon, Polaris and Symphony host profiles, including
   catalog identifier transformations and MARC/OPAC availability and loan-policy

@@ -3,16 +3,18 @@ package common
 import (
 	"strings"
 
+	"golang.org/x/text/language"
+
 	dirapi "github.com/indexdata/crosslink/directory/api"
 	"github.com/indexdata/crosslink/iso18626"
 )
 
 // DirectoryShippingAddress converts the first Shipping address with non-nil AddressComponents to ISO18626.
 // An empty component list returns an empty address; later addresses are ignored.
-// The country is the CountryCode component, trimmed and upper-cased, when it is an ISO 3166-1 alpha-2 or
-// alpha-3 code, or an ISO 3166-2 subdivision code such as GB-ENG, which is reduced to its country. Otherwise it is the
-// free-text Country component. Any other CountryCode value, such as the legacy plugin name "generic", is
-// not a country and is ignored.
+// The country is the CountryCode component, trimmed and upper-cased, when it is a recognized ISO 3166-1
+// alpha-2 or alpha-3 country code, or an ISO 3166-2 subdivision code such as GB-ENG, which is reduced to
+// its country. Otherwise it is the free-text Country component. Any other CountryCode value, such as the
+// legacy plugin name "generic" or a placeholder such as "nil", is not a country and is ignored.
 // Component types without an ISO18626 field are ignored.
 func DirectoryShippingAddress(entry dirapi.Entry) iso18626.PhysicalAddress {
 	address := iso18626.PhysicalAddress{}
@@ -58,7 +60,10 @@ func DirectoryShippingAddress(entry dirapi.Entry) iso18626.PhysicalAddress {
 
 // isoCountryCode returns the upper-cased ISO 3166-1 country code in value, which may be padded. It
 // accepts an alpha-2 or alpha-3 code, or an ISO 3166-2 subdivision code (an alpha-2 code, a hyphen and
-// one to three letters or digits), which it reduces to its alpha-2 country.
+// one to three letters or digits), which it reduces to its alpha-2 country. The code must name a
+// country in the CLDR region data of golang.org/x/text; unknown, private-use (such as XX or ZZ) and
+// non-country region codes (such as EU) are rejected. The code is returned in the form given, so an
+// alpha-3 code stays alpha-3.
 func isoCountryCode(value string) (string, bool) {
 	value = strings.TrimSpace(value)
 	if country, subdivision, found := strings.Cut(value, "-"); found {
@@ -68,6 +73,10 @@ func isoCountryCode(value string) (string, bool) {
 		value = country
 	}
 	if len(value) < 2 || len(value) > 3 || !isLetters(value) {
+		return "", false
+	}
+	region, err := language.ParseRegion(value)
+	if err != nil || !region.IsCountry() || region.IsPrivateUse() {
 		return "", false
 	}
 	return strings.ToUpper(value), true
