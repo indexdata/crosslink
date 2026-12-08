@@ -61,6 +61,7 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 			pr_service_level_fk text, pr_pub_type_fk text, pr_copyright_type_fk text,
 			pr_maximum_costs_code_fk text, pr_cost_currency_fk text,
 			pr_resolved_sup_inst_symbol_fk text, pr_resolved_pickup_location_fk text,
+			pr_pick_location_fk text, pr_pick_shelving_location_fk text,
 			pr_patron_email text, pr_local_call_number text, pr_title text,
 			pr_external_hold_request_id text, pr_date_created timestamp DEFAULT '2026-01-01'
 		);
@@ -74,6 +75,8 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 			pa_date_created timestamp, pa_response_body text
 		);
 		CREATE TEMP TABLE app_setting (st_key text, st_value text, st_default_value text);
+		CREATE TEMP TABLE host_lms_location (hll_id text PRIMARY KEY, hll_code text, hll_name text);
+		CREATE TEMP TABLE host_lms_shelving_loc (hlsl_id text PRIMARY KEY, hlsl_code text, hlsl_name text);
 		CREATE TEMP TABLE status (st_id text PRIMARY KEY, st_code text, st_needs_attention boolean);
 		CREATE TEMP TABLE state_model (sm_id text PRIMARY KEY, sm_shortcode text);
 		CREATE TEMP TABLE state_model_status (sms_state_model text, sms_state text, sms_is_terminal boolean);
@@ -101,11 +104,13 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 	require.NoError(t, err)
 
 	type exportedItem struct {
-		ID           string `json:"id"`
-		Barcode      string `json:"barcode"`
-		CallNumber   string `json:"callNumber"`
-		LMSRequestID string `json:"lmsRequestId"`
-		ItemID       string `json:"itemId"`
+		ID               string `json:"id"`
+		Barcode          string `json:"barcode"`
+		CallNumber       string `json:"callNumber"`
+		Location         string `json:"location"`
+		ShelvingLocation string `json:"shelvingLocation"`
+		LMSRequestID     string `json:"lmsRequestId"`
+		ItemID           string `json:"itemId"`
 	}
 	type itemExport struct {
 		State string
@@ -118,15 +123,19 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 		wantItems            []exportedItem
 	}{
 		{"selected barcode", "picking", "loan", new("123456"), "SEARCHING",
-			[]exportedItem{{ID: "selected barcode:selected-item", Barcode: "123456", LMSRequestID: "hold"}}},
+			[]exportedItem{{ID: "selected barcode:selected-item", Barcode: "123456", Location: "RUM_RIVER", ShelvingLocation: "NF", LMSRequestID: "hold"}}},
 		{"multiple volumes", "picking", "loan", new("first"), "SEARCHING",
-			[]exportedItem{{ID: "volume-1", Barcode: "first", LMSRequestID: "hold"}, {ID: "volume-2", Barcode: "second"}}},
+			[]exportedItem{
+				{ID: "volume-1", Barcode: "first", Location: "Northtown", ShelvingLocation: "Audiovisual", LMSRequestID: "hold"},
+				{ID: "volume-2", Barcode: "second", Location: "Northtown", ShelvingLocation: "Audiovisual"},
+			}},
 		{"volume without selected barcode", "picking", "loan", nil, "SEARCHING",
 			[]exportedItem{{ID: "volume-3", Barcode: "third", LMSRequestID: "hold"}}},
 		{"cancelled selected volume", "picking", "loan", new("cancelled"), "ITEM_PENDING", nil},
 		{"no usable barcode", "picking", "loan", new("  "), "ITEM_PENDING", nil},
 		{"barcode from current hold", "picking", "loan", new("  "), "SEARCHING",
-			[]exportedItem{{ID: "barcode from current hold:selected-item", Barcode: "32085000000001", CallNumber: "CD781.66", LMSRequestID: "hold"}}},
+			[]exportedItem{{ID: "barcode from current hold:selected-item", Barcode: "32085000000001", CallNumber: "CD781.66",
+				Location: "Northtown", ShelvingLocation: "Audiovisual", LMSRequestID: "hold"}}},
 		{"audit with another hold", "picking", "loan", nil, "ITEM_PENDING", nil},
 		{"audit with a problem", "picking", "loan", nil, "ITEM_PENDING", nil},
 		{"malformed audit", "picking", "loan", nil, "ITEM_PENDING", nil},
@@ -147,6 +156,12 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE patron_request SET pr_is_requester = true WHERE pr_id = 'borrowed volume';
+		INSERT INTO host_lms_location VALUES ('north', 'NORTHTOWN', 'Northtown'), ('river', 'RUM_RIVER', ' ');
+		INSERT INTO host_lms_shelving_loc VALUES ('av', 'AV', 'Audiovisual'), ('nf', 'NF', NULL);
+		UPDATE patron_request SET pr_pick_location_fk = 'north', pr_pick_shelving_location_fk = 'av'
+		WHERE pr_id IN ('multiple volumes', 'barcode from current hold', 'borrowed volume');
+		UPDATE patron_request SET pr_pick_location_fk = 'river', pr_pick_shelving_location_fk = 'nf'
+		WHERE pr_id = 'selected barcode';
 		INSERT INTO request_volume
 		(rv_id, rv_patron_request_fk, rv_item_id, rv_status_fk) VALUES
 		('volume-1', 'multiple volumes', 'first', NULL),

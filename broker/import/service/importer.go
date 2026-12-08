@@ -702,7 +702,18 @@ func (i Importer) normalizePatronRequest(owner string, apiBundle importoapi.Impo
 			return importdb.PatronRequestBundle{}, nil, fmt.Errorf("duplicate item id %q", item.Id)
 		}
 		seenItems[item.Id] = struct{}{}
-		bundle.Items = append(bundle.Items, pr_db.SaveItemParams{ID: item.Id, Barcode: item.Barcode, CallNumber: pgTextFromPtr(item.CallNumber), Title: pgTextFromPtr(item.Title), ItemID: pgTextFromPtr(item.ItemId), LmsRequestID: pgTextFromPtr(item.LmsRequestId), LmsItemID: pgTextFromPtr(item.LmsItemId), CreatedAt: pgTimestamp(item.CreatedAt)})
+		bundle.Items = append(bundle.Items, pr_db.SaveItemParams{
+			ID:               item.Id,
+			Barcode:          item.Barcode,
+			CallNumber:       pgTextFromPtr(item.CallNumber),
+			Location:         pgTextFromPtr(item.Location),
+			ShelvingLocation: pgTextFromPtr(item.ShelvingLocation),
+			Title:            pgTextFromPtr(item.Title),
+			ItemID:           pgTextFromPtr(item.ItemId),
+			LmsRequestID:     pgTextFromPtr(item.LmsRequestId),
+			LmsItemID:        pgTextFromPtr(item.LmsItemId),
+			CreatedAt:        pgTimestamp(item.CreatedAt),
+		})
 	}
 
 	seenNotifications := make(map[string]struct{}, len(apiBundle.Notifications))

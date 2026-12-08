@@ -126,13 +126,16 @@ func TestImportPatronRequestUpdateLeavesLiveBorrowingRequests(t *testing.T) {
 func TestImportPatronRequestUpdatePreservesStoredItemLocations(t *testing.T) {
 	prefix := uuid.NewString()
 	bundle := testPatronBundle(prefix, prefix+"-request")
+	require.NoError(t, importOnly(bundle))
+
 	bundle.Items[0].Location = pgtype.Text{String: "Main Library", Valid: true}
 	bundle.Items[0].ShelvingLocation = pgtype.Text{String: "Stacks", Valid: true}
-	require.NoError(t, importOnly(bundle))
+	_, err := importTestRepo.ImportPatronRequest(importTestCtx, bundle, importdb.ConflictPolicyUpdate)
+	require.NoError(t, err)
 
 	bundle.Items[0].Location = pgtype.Text{}
 	bundle.Items[0].ShelvingLocation = pgtype.Text{}
-	_, err := importTestRepo.ImportPatronRequest(importTestCtx, bundle, importdb.ConflictPolicyUpdate)
+	_, err = importTestRepo.ImportPatronRequest(importTestCtx, bundle, importdb.ConflictPolicyUpdate)
 	require.NoError(t, err)
 
 	var location, shelvingLocation pgtype.Text
