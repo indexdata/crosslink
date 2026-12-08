@@ -25,6 +25,6 @@
   "lmsConfig": {
     "address":"https://not.really.real",
     "fromAgency":"diku",
-    "fromAgencyAuthentication":""
+    "fromAgencyAuthentication":"***"
   }
 }

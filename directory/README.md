@@ -476,8 +476,10 @@ values back to null.
 
 Protected values: `fromAgencyAuthentication` is never inherited from an entry with
 a different tenant. A protected value is shown only to callers who may see
-sensitive fields on both the entry that stores it and the entry being read;
-others see `""`, as before. Only consortial administrators may change an entry's
+sensitive fields on both the entry that stores it and the entry being read.
+Others get `***` in its place when it is set, and an unset or empty value as it
+is, so they can tell whether there is a value. A write that sets a protected
+field to `***` is rejected. Only consortial administrators may change an entry's
 parent or type.
 
 The broker serves Directory entries from its peer cache, so a parent change

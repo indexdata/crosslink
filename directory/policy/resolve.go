@@ -5,9 +5,24 @@ import (
 	"fmt"
 )
 
-// redactedValue replaces protected values the caller may not see, matching
-// the API's existing sanitization of protected strings.
-var redactedValue = json.RawMessage(`""`)
+// Mask is what a caller who may not see a protected value gets in its place
+// when the value is set. An unset or empty value is left as it is, so the
+// mask also tells such a caller that there is a value.
+const Mask = "***"
+
+var (
+	maskedValue = json.RawMessage(`"` + Mask + `"`)
+	emptyString = json.RawMessage(`""`)
+)
+
+// redact returns what a caller who may not see the protected value gets in
+// its place.
+func redact(value json.RawMessage) json.RawMessage {
+	if isNull(value) || jsonEqual(value, emptyString) {
+		return value
+	}
+	return maskedValue
+}
 
 // Level is one entry's stored configuration within an inheritance chain.
 type Level struct {
@@ -18,8 +33,9 @@ type Level struct {
 	// Configs maps a container name to its stored JSON object. A missing
 	// container means the entry stores no value for it.
 	Configs map[string]json.RawMessage
-	// Redact hides this entry's protected values: they are resolved as ""
-	// so that redaction never changes which entry supplies a merge unit.
+	// Redact hides this entry's protected values: one that is set is resolved
+	// as Mask, so that redaction never changes which entry supplies a merge
+	// unit.
 	Redact bool
 }
 
@@ -143,7 +159,7 @@ func (c *Container) resolveItem(chain []Level, levels []map[string]json.RawMessa
 					continue
 				}
 				if chain[i].Redact {
-					value = redactedValue
+					value = redact(value)
 				}
 			}
 			merged[member] = value

@@ -357,8 +357,8 @@ func TestResolveProtectedValues(t *testing.T) {
 
 	redacted := institution
 	redacted.Redact = true
-	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": ""},
-		resolve(t, p, level(policy.TypeBranch, "T", `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as an empty string")
+	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
+		resolve(t, p, level(policy.TypeBranch, "T", `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as the mask")
 
 	unset := level(policy.TypeInstitution, "T", `{"lmsConfig": {"vendor": "Horizon"}}`)
 	unset.Redact = true
@@ -389,6 +389,7 @@ func TestCheckWrite(t *testing.T) {
 			[]string{"holdingsPolicy", "illConfig.maxRequestsPerPatron", "lmsConfig.address"}},
 		{"institution load balancing", policy.TypeInstitution, `{"illConfig": {"loadBalancingPolicy": "deficit", "maxRequestsPerPatron": 5}}`, []string{"illConfig.loadBalancingPolicy"}},
 		{"consortium lms", policy.TypeConsortium, `{"lmsConfig": {"vendor": "Koha"}, "catalogConfig": {"profile": "Koha"}}`, []string{"lmsConfig.vendor"}},
+		{"mask written back", policy.TypeInstitution, `{"lmsConfig": {"fromAgencyAuthentication": "` + policy.Mask + `"}}`, []string{"lmsConfig.fromAgencyAuthentication"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			violations, err := p.CheckWrite(tc.entryType, parse(tc.body), stored)

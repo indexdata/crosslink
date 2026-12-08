@@ -1593,7 +1593,7 @@ func TestEntrySensitiveFieldAccess(t *testing.T) {
 					if !ok {
 						t.Fatal("missing LMS config")
 					}
-					wantCredential := ""
+					wantCredential := "***"
 					if role.global || (role.owned && tenant == "ANINST") {
 						wantCredential = "pack_extra_lembas"
 					}
@@ -1623,8 +1623,8 @@ func TestPublicReadSanitizesProtectedLMSValues(t *testing.T) {
 		t.Fatalf("failed to parse public entry response: %v", err)
 	}
 	lmsConfig := entry["lmsConfig"].(map[string]any)
-	if lmsConfig["fromAgencyAuthentication"] != "" {
-		t.Fatalf("protected lmsConfig.fromAgencyAuthentication should be sanitized, got %#v", lmsConfig["fromAgencyAuthentication"])
+	if lmsConfig["fromAgencyAuthentication"] != "***" {
+		t.Fatalf("protected lmsConfig.fromAgencyAuthentication should be masked, got %#v", lmsConfig["fromAgencyAuthentication"])
 	}
 }
 
