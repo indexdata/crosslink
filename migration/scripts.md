@@ -321,6 +321,12 @@ Lending requests export each volume with a usable item barcode. The selected
 item barcode supplies a fallback when no volume can be exported, provided that
 barcode does not belong to a cancelled volume.
 
+Exported lending items carry the request's pick location and shelving location.
+The export uses each location's display name, with its code as a fallback.
+
+For lending requests, the export preserves the requester's pickup location from
+`pr_pref_service_point` in the ISO 18626 requested delivery information.
+
 For Symphony loans in `RES_AWAIT_PICKING` with neither barcode, the exporter
 uses the item identifier from the latest retained successful NCIP
 `RequestItemResponse` for the request's saved hold ID. It carries the call
