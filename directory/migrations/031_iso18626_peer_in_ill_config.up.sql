@@ -9,7 +9,8 @@
 --
 -- A consortium or institution left without a URL keeps its vendor as
 -- iso18626Vendor, which identifies a peer the broker hosts, such as a CrossLink
--- library.
+-- library. Without a vendor, any stored iso18626Vendor goes, because the broker
+-- ignored it and now reads it.
 --
 -- Branches inherit their institution's peer, so a branch's own endpoint and
 -- vendor are dropped.
@@ -35,9 +36,10 @@ UPDATE entries e
 SET configs = jsonb_set(
 	e.configs,
 	'{illConfig}',
-	COALESCE(e.configs -> 'illConfig', '{}'::jsonb) || jsonb_build_object('iso18626Vendor', e.vendor)
+	(COALESCE(e.configs -> 'illConfig', '{}'::jsonb) - 'iso18626Vendor')
+		|| jsonb_strip_nulls(jsonb_build_object('iso18626Vendor', e.vendor))
 )
-WHERE e.vendor IS NOT NULL
+WHERE (e.vendor IS NOT NULL OR e.configs #> '{illConfig,iso18626Vendor}' IS NOT NULL)
 	AND e.type <> 'Branch'
 	AND COALESCE(e.configs #>> '{illConfig,iso18626Url}', '') = '';
 

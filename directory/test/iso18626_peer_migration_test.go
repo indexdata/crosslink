@@ -75,6 +75,8 @@ func TestIso18626PeerMigrationMovesEndpointsIntoIllConfig(t *testing.T) {
 	noPeer := entry("no peer", "Institution", nil, nil, `{}`,
 		endpoint{"ncip", "NCIP", "https://ncip"},
 	)
+	// With no URL and no vendor the broker ignored a stored iso18626Vendor.
+	staleNoPeer := entry("stale no peer", "Institution", nil, nil, `{"illConfig":{"iso18626Vendor":"Alma","maxRequestsPerPatron":4}}`)
 	// Without a URL the vendor alone identifies a peer the broker hosts.
 	hosted := entry("hosted", "Institution", nil, &crossLink, `{"illConfig":{"iso18626Vendor":"Alma","maxRequestsPerPatron":2}}`)
 	hostedBranch := entry("hosted branch", "Branch", &hosted, &crossLink, `{}`)
@@ -92,6 +94,7 @@ func TestIso18626PeerMigrationMovesEndpointsIntoIllConfig(t *testing.T) {
 	require.JSONEq(t, `{"illConfig":{"iso18626Url":"https://stale/iso","maxRequestsPerPatron":3}}`, configs(staleVendor))
 	require.JSONEq(t, `{"illConfig":{"isPickupLocation":true}}`, configs(branch))
 	require.JSONEq(t, `{}`, configs(noPeer))
+	require.JSONEq(t, `{"illConfig":{"maxRequestsPerPatron":4}}`, configs(staleNoPeer))
 	require.JSONEq(t, `{"illConfig":{"iso18626Vendor":"CrossLink","maxRequestsPerPatron":2}}`, configs(hosted))
 	require.JSONEq(t, `{}`, configs(hostedBranch))
 
