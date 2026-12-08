@@ -44,7 +44,12 @@ func TestImportPatronRequestNormalizesCompleteBundle(t *testing.T) {
 	cache := &recordingPeerCache{peers: []ill_db.Peer{{ID: "peer-requester"}, {ID: "peer-supplier"}}}
 	importer := newImporter(repo, cache, nil, validator, fixedClock)
 
-	id, result, err := importer.importPatronRequest(testCtx(), importdb.ConflictPolicyUpdate, "ISIL:REQ", validPatronBundleData())
+	data := mutatePatronBundleData(t, func(bundle map[string]any) {
+		item := bundle["items"].([]any)[0].(map[string]any)
+		item["location"] = "Northtown"
+		item["shelvingLocation"] = "Audiovisual"
+	})
+	id, result, err := importer.importPatronRequest(testCtx(), importdb.ConflictPolicyUpdate, "ISIL:REQ", data)
 
 	require.NoError(t, err)
 	assert.Equal(t, "pr-1", *id)
@@ -61,6 +66,8 @@ func TestImportPatronRequestNormalizesCompleteBundle(t *testing.T) {
 	require.Len(t, repo.patron.Items, 1)
 	assert.Equal(t, "lms-1", repo.patron.Items[0].LmsRequestID.String)
 	assert.Equal(t, pgText("lms-item-1"), repo.patron.Items[0].LmsItemID)
+	assert.Equal(t, pgText("Northtown"), repo.patron.Items[0].Location)
+	assert.Equal(t, pgText("Audiovisual"), repo.patron.Items[0].ShelvingLocation)
 	require.Len(t, repo.patron.Notifications, 1)
 	assert.Equal(t, pr_db.NotificationSent, repo.patron.Notifications[0].Receipt)
 	assert.True(t, repo.patron.Notifications[0].AcknowledgedAt.Valid)

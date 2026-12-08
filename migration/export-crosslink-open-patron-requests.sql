@@ -72,6 +72,8 @@
 --     export keeps as the CrossLink entry key. It is emitted only when that
 --     entry is the requesting institution or one of its direct branches and is
 --     not tagged deleted; other values are omitted and listed in a NOTICE.
+--   * Lending requests put pr_pref_service_point in the first physical address
+--     line of requestedDeliveryInfo, where CrossLink displays the pickup location.
 --
 -- The preflight block runs before any NDJSON is emitted and stops the export if
 -- an open request or rota entry has an unmapped state or is missing required
@@ -444,6 +446,8 @@ SELECT
         'id', volume.rv_id,
         'barcode', btrim(volume.rv_item_id),
         'callNumber', coalesce(volume.rv_call_number, patron_request.pr_local_call_number),
+        'location', coalesce(nullif(btrim(pick_location.hll_name), ''), nullif(btrim(pick_location.hll_code), '')),
+        'shelvingLocation', coalesce(nullif(btrim(pick_shelving_location.hlsl_name), ''), nullif(btrim(pick_shelving_location.hlsl_code), '')),
         'title', coalesce(volume.rv_name, patron_request.pr_title),
         'lmsRequestId', CASE
             WHEN btrim(volume.rv_item_id) = btrim(patron_request.pr_selected_item_barcode)
@@ -466,6 +470,9 @@ SELECT
 FROM request_volume AS volume
 JOIN patron_request ON patron_request.pr_id = volume.rv_patron_request_fk
 LEFT JOIN refdata_value AS volume_status ON volume_status.rdv_id = volume.rv_status_fk
+LEFT JOIN host_lms_location AS pick_location ON pick_location.hll_id = patron_request.pr_pick_location_fk
+LEFT JOIN host_lms_shelving_loc AS pick_shelving_location
+  ON pick_shelving_location.hlsl_id = patron_request.pr_pick_shelving_location_fk
 WHERE patron_request.pr_is_requester IS NOT TRUE
   AND EXISTS (
       SELECT 1
@@ -617,6 +624,9 @@ JOIN state_model_status
 LEFT JOIN crosslink_lending_volumes AS lending_volumes
   ON lending_volumes.pr_id = patron_request.pr_id
 LEFT JOIN crosslink_ncip_picking_items AS ncip_item ON ncip_item.pr_id = patron_request.pr_id
+LEFT JOIN host_lms_location AS pick_location ON pick_location.hll_id = patron_request.pr_pick_location_fk
+LEFT JOIN host_lms_shelving_loc AS pick_shelving_location
+  ON pick_shelving_location.hlsl_id = patron_request.pr_pick_shelving_location_fk
 CROSS JOIN LATERAL (
     VALUES (coalesce(ncip_item.barcode, patron_request.pr_selected_item_barcode))
 ) AS fallback(barcode)
@@ -630,6 +640,8 @@ LEFT JOIN LATERAL (
                 'id', patron_request.pr_id || ':selected-item',
                 'barcode', fallback.barcode,
                 'callNumber', patron_request.pr_local_call_number,
+                'location', coalesce(nullif(btrim(pick_location.hll_name), ''), nullif(btrim(pick_location.hll_code), '')),
+                'shelvingLocation', coalesce(nullif(btrim(pick_shelving_location.hlsl_name), ''), nullif(btrim(pick_shelving_location.hlsl_code), '')),
                 'title', patron_request.pr_title,
                 'lmsRequestId', patron_request.pr_external_hold_request_id,
                 'createdAt', to_char(
@@ -977,6 +989,15 @@ WITH request_payloads AS (
                 'anyEdition', 'Y',
                 'note', request.pr_patron_note
             )),
+            'requestedDeliveryInfo', CASE
+                WHEN request.import_side = 'lending'
+                 AND nullif(btrim(request.pr_pref_service_point), '') IS NOT NULL
+                THEN jsonb_build_array(jsonb_build_object(
+                    'address', jsonb_build_object(
+                        'physicalAddress', jsonb_build_object('line1', btrim(request.pr_pref_service_point))
+                    )
+                ))
+            END,
             'patronInfo', jsonb_strip_nulls(jsonb_build_object(
                 'patronId', request.pr_patron_identifier,
                 'surname', request.pr_patron_surname,
