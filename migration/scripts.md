@@ -327,8 +327,8 @@ The export uses each location's display name, with its code as a fallback.
 For lending requests, the export preserves the requester's pickup location from
 `pr_pref_service_point` in the ISO 18626 requested delivery information.
 
-For Symphony loans in `RES_AWAIT_PICKING` with neither barcode, the exporter
-uses the item identifier from the latest retained successful NCIP
+For Symphony loans in `RES_NEW_AWAIT_PULL_SLIP` or `RES_AWAIT_PICKING` with neither
+barcode, the exporter uses the item identifier from the latest retained successful NCIP
 `RequestItemResponse` for the request's saved hold ID. It carries the call
 number and hold ID onto the item and skips identifiers from cancelled volumes.
 
