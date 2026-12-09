@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const namedAddressComponentsVersion = 31
+const namedAddressComponentsVersion = 32
 
 func TestNamedAddressComponentsMigration(t *testing.T) {
 	ctx := context.Background()
