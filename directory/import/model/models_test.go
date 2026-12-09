@@ -2,10 +2,13 @@ package model
 
 import (
 	"encoding/json"
+	"os"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"testing"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestParseConflictPolicy(t *testing.T) {
@@ -90,6 +93,33 @@ func TestEntryAggregateValidatesLendToBorrowRatio(t *testing.T) {
 			require.EqualError(t, err, "invalid lendToBorrowRatio: must contain two positive unsigned decimals separated by a colon, each with at most four integer digits and two decimal places")
 		})
 	}
+}
+
+func TestEntryAggregateValidatesAddressComponentTypes(t *testing.T) {
+	for _, componentType := range addressComponentTypes {
+		aggregate := validEntryAggregate()
+		aggregate.Data.Addresses = []Address{{Type: "Shipping", Components: []AddressComponent{{Seq: 0, Type: componentType, Value: "value"}}}}
+		require.NoError(t, aggregate.NormalizeAndValidate(), componentType)
+	}
+	aggregate := validEntryAggregate()
+	aggregate.Data.Addresses = []Address{{Type: "Shipping", Components: []AddressComponent{{Seq: 0, Type: "Street", Value: "value"}}}}
+	require.EqualError(t, aggregate.NormalizeAndValidate(), "invalid address component type: Street")
+}
+
+func TestAddressComponentTypesMatchAPI(t *testing.T) {
+	source, err := os.ReadFile("../../api.yaml")
+	require.NoError(t, err)
+	var spec struct {
+		Components struct {
+			Schemas struct {
+				AddressComponentType struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"AddressComponentType"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	require.NoError(t, yaml.Unmarshal(source, &spec))
+	assert.Equal(t, spec.Components.Schemas.AddressComponentType.Enum, addressComponentTypes)
 }
 
 func validEntryAggregate() EntryAggregate {
