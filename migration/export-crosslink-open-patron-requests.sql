@@ -30,7 +30,7 @@
 --     borrowing request without volumes falls back to pr_selected_item_barcode
 --     as itemId with the request ID as barcode. Lending volumes use rv_item_id
 --     as the barcode, then fall back to pr_selected_item_barcode. Symphony loans
---     awaiting picking can also use the item ID from the matching NCIP hold.
+--     awaiting pull slips or picking can use the item ID from the matching NCIP hold.
 --   * Borrowing requests include a synthesized ILL transaction and their rota as
 --     located suppliers. A rota entry without a peer symbol uses its directory
 --     reference directly when it is a symbol; otherwise it uses the first symbol
@@ -500,7 +500,7 @@ WITH hold_responses AS MATERIALIZED (
       ON audit.pa_patron_request = pr.pr_id
      AND audit.pa_protocol_type = 'NCIP'
     WHERE pr.pr_is_requester IS NOT TRUE
-      AND status.st_code = 'RES_AWAIT_PICKING'
+      AND status.st_code IN ('RES_NEW_AWAIT_PULL_SLIP', 'RES_AWAIT_PICKING')
       AND state_model_status.sms_is_terminal IS FALSE
       AND lower(replace(service_type.rdv_value, ' ', '')) = 'loan'
       AND volumes.items IS NULL
