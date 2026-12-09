@@ -297,6 +297,12 @@ components:
           minLength: 1
         callNumber:
           type: string
+        location:
+          type: string
+          description: Location of the item in the local library.
+        shelvingLocation:
+          type: string
+          description: Shelving location of the item in the local library.
         title:
           type: string
         itemId:

@@ -260,6 +260,7 @@ func Run(ctx context.Context) error {
 }
 
 func StartServer(ctx Context) error {
+	// #nosec G102 -- The container listener must accept service traffic and health probes on its network interface.
 	listener, err := net.Listen("tcp", ":"+strconv.Itoa(HTTP_PORT))
 	if err != nil {
 		return fmt.Errorf("HTTP server listen: %w", err)
