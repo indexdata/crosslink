@@ -123,12 +123,13 @@ func TestQueryBuilderYear(t *testing.T) {
 					`@and @attr 1=4 "title" @attr 1=30 "2021"`,
 				}, pqf)
 			}
-			for _, year := range []string{"2021-05-01", "2012/13", "202", "20211", " 2021", "2021 ", "abcd", "２０２１", "20\"1"} {
+			wantYearCql, wantYearPqf := cql, pqf
+			for _, year := range []string{"[2021]", "2021.", "c2021", "2021-05-01", " 2021", "2021 "} {
 				params.Year = year
 				cql, pqf, err := qb.Build(params)
-				assert.ErrorContains(t, err, "YYYY", year)
-				assert.Nil(t, cql)
-				assert.Nil(t, pqf)
+				require.NoError(t, err, year)
+				assert.Equal(t, wantYearCql, cql, year)
+				assert.Equal(t, wantYearPqf, pqf, year)
 			}
 			_, _, err = qb.Build(LookupParams{Year: "2021"})
 			assert.ErrorIs(t, err, ErrMissingLookupParameters)
@@ -138,10 +139,13 @@ func TestQueryBuilderYear(t *testing.T) {
 			require.NoError(t, err)
 			wantCql, wantPqf, err := withoutYear.Build(params)
 			require.NoError(t, err)
-			cql, pqf, err = qb.Build(params)
-			require.NoError(t, err)
-			assert.Equal(t, wantCql, cql)
-			assert.Equal(t, wantPqf, pqf)
+			for _, year := range []string{"", "[199-?]", "202", "20211", "abcd", "２０２１", "20\"1"} {
+				params.Year = year
+				cql, pqf, err = qb.Build(params)
+				require.NoError(t, err, year)
+				assert.Equal(t, wantCql, cql, year)
+				assert.Equal(t, wantPqf, pqf, year)
+			}
 			for _, yearConfig := range []*string{nil, new(string)} {
 				qb, err := NewQueryBuilderGen(&dirapi.QueryConfig{Type: &queryType, Year: yearConfig})
 				require.NoError(t, err)

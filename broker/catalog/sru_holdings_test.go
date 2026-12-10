@@ -804,10 +804,11 @@ func TestSruYearFilteredHoldingsFallback(t *testing.T) {
 			assert.Equal(t, []Holding{{Symbol: "ISIL:DE-929", LocalIdentifier: "holding"}}, holdings)
 			assert.Equal(t, wantQueries, queries)
 
-			params.Year = "2021-05-01"
+			queries = nil
+			params.Year = "[2021]"
 			_, err = adapter.Lookup(params)
-			assert.ErrorContains(t, err, "YYYY")
-			assert.Equal(t, wantQueries, queries, "invalid dates must fail before contacting SRU")
+			require.NoError(t, err)
+			assert.Equal(t, wantQueries, queries, "catalog-style dates use the extracted year")
 		})
 	}
 }

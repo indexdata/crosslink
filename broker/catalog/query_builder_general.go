@@ -81,15 +81,13 @@ func cqlEncode(value string) string {
 func (s *QueryBuilderGen) Build(params LookupParams) (cql []string, pqf []string, err error) {
 	var yearClause string
 	isCql := s.config.Type != nil && *s.config.Type == dirapi.QueryConfigTypeCql
-	if s.config.Year != nil && *s.config.Year != "" && params.Year != "" {
-		if len(params.Year) != 4 || strings.IndexFunc(params.Year, func(r rune) bool { return r < '0' || r > '9' }) != -1 {
-			return nil, nil, fmt.Errorf("publication date must be exactly four digits (YYYY) when year filtering is configured")
-		}
+	// Dates without an extractable year skip the clause rather than failing the lookup.
+	if year := PublicationYear(params.Year); s.config.Year != nil && *s.config.Year != "" && year != "" {
 		encode := pqfEncode
 		if isCql {
 			encode = cqlEncode
 		}
-		yearClause = strings.ReplaceAll(*s.config.Year, "{term}", encode(params.Year))
+		yearClause = strings.ReplaceAll(*s.config.Year, "{term}", encode(year))
 	}
 	type paramMapping struct {
 		value   string
