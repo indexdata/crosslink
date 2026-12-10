@@ -125,6 +125,10 @@ func (a *ApiDirectory) getDirectory(ctx common.ExtendedContext, symbols []string
 			} else {
 				vendor = GetVendorFromUrl(apiUrl)
 			}
+		} else if apiUrl == "" && d.IllConfig != nil && d.IllConfig.Iso18626Vendor != nil {
+			// A peer with no URL, such as a CrossLink library the broker hosts,
+			// is known by its vendor alone.
+			vendor = *d.IllConfig.Iso18626Vendor
 		} else {
 			if d.Vendor != nil {
 				vendor = *d.Vendor

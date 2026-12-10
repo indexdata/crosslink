@@ -23,7 +23,9 @@
 --     key. Symbols are exported as entry metadata only. Deleted entry
 --     tombstones and residual DELETED-* symbols created by mod-rs
 --     anonymization are omitted.
---   * service/service_account rows become entry endpoints.
+--   * The first ISO18626 service of the owner and of each mpals institution,
+--     by se_id, becomes illConfig.iso18626Url with iso18626Vendor ReShare.
+--     Other services are not exported.
 --   * address/address_line rows become entry addresses. Each legacy line type
 --     becomes the component type of the same name, and seq is kept as the
 --     component order. addr_country_code is appended as a CountryCode
@@ -81,9 +83,9 @@
 --     symbols appear in tenant_symbols (the whitespace-separated owner symbols
 --     of all tenants), plus their direct branches. owner is not used. Each gets
 --     a tenant made from its first ISIL symbol without the country prefix,
---     lowercased (ISIL:US-MNALETI becomes mnaleti), vendor ReShare, and an
---     illConfig carrying its ISO18626 endpoint. Tenant-local LMS, catalog,
---     holdings, ILL policy, and ILL list settings are not attached. Run it with
+--     lowercased (ISIL:US-MNALETI becomes mnaleti), and an illConfig carrying
+--     its ISO18626 endpoint. Tenant-local LMS, catalog, holdings, ILL policy,
+--     and ILL list settings are not attached. Run it with
 --     include_consortium=false and include_tiers_network=false and let
 --     join-crosslink-exports.sh place the entries under the consortium.
 --
@@ -707,12 +709,11 @@ BEGIN
     FROM service
     JOIN service_account ON service_account.sa_service = service.se_id
     JOIN crosslink_entry_base ON crosslink_entry_base.entry_id = service_account.sa_account_holder
-    LEFT JOIN refdata_value AS service_type ON service_type.rdv_id = service.se_type_fk
-    WHERE nullif(btrim(service.se_name), '') IS NULL
-       OR nullif(btrim(service.se_address), '') IS NULL
-       OR nullif(btrim(service_type.rdv_value), '') IS NULL;
+    JOIN refdata_value AS service_type ON service_type.rdv_id = service.se_type_fk
+    WHERE upper(btrim(service_type.rdv_value)) = 'ISO18626'
+      AND nullif(btrim(service.se_address), '') IS NULL;
     IF problem IS NOT NULL THEN
-        RAISE EXCEPTION 'Directory services cannot become CrossLink endpoints because required values are blank: %', problem;
+        RAISE EXCEPTION 'ISO18626 services cannot become CrossLink peers because their address is blank: %', problem;
     END IF;
 
     SELECT string_agg(st_key || ' (' || setting_count || ' rows)', ', ' ORDER BY st_key)
@@ -889,18 +890,12 @@ entry_records AS (
                     THEN export_options.tenant
                     ELSE coalesce(mpals_entry.tenant, mpals_parent.tenant)
                 END,
-                'vendor', CASE
-                    WHEN local_entry.entry_id IS NOT NULL OR mpals_entry.entry_id IS NOT NULL
-                    THEN 'ReShare'
-                    ELSE NULL
-                END,
                 'phoneNumber', entry.phone_number,
                 'lmsLocationCode', entry.lms_location_code,
                 'lendToBorrowRatio', entry.lend_to_borrow_ratio,
                 'hrid', NULL,
                 'timeZone', NULL,
                 'symbols', coalesce(symbols.items, '[]'::jsonb),
-                'endpoints', coalesce(endpoints.items, '[]'::jsonb),
                 'addresses', coalesce(addresses.items, '[]'::jsonb),
                 'closures', '[]'::jsonb,
                 'lmsConfig', coalesce(lms_config.item, branch_lms_config.item),
@@ -921,20 +916,6 @@ entry_records AS (
         FROM crosslink_symbols
         WHERE entry_id = entry.entry_id
     ) AS symbols ON true
-    LEFT JOIN LATERAL (
-        SELECT jsonb_agg(endpoint ORDER BY endpoint ->> 'name', endpoint ->> 'type', endpoint ->> 'address') AS items
-        FROM (
-            SELECT DISTINCT jsonb_build_object(
-                'name', service.se_name,
-                'type', service_type.rdv_value,
-                'address', service.se_address
-            ) AS endpoint
-            FROM service_account
-            JOIN service ON service.se_id = service_account.sa_service
-            JOIN refdata_value AS service_type ON service_type.rdv_id = service.se_type_fk
-            WHERE service_account.sa_account_holder = entry.entry_id
-        ) AS distinct_endpoints
-    ) AS endpoints ON true
     LEFT JOIN LATERAL (
         SELECT jsonb_agg(address_record ORDER BY address_order) AS items
         FROM (

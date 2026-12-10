@@ -43,17 +43,17 @@ SELECT pg_advisory_xact_lock(hashtextextended(
 
 -- name: CreateEntry :one
 INSERT INTO entries (
-  name, description, contact_name, email, from_email, tenant, vendor, phone_number, time_zone, organization_id, type, parent, lms_location_code, lend_to_borrow_ratio, hrid
+  name, description, contact_name, email, from_email, tenant, phone_number, time_zone, organization_id, type, parent, lms_location_code, lend_to_borrow_ratio, hrid
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 )
 RETURNING *;
 
 -- name: CreateImportedEntry :one
 INSERT INTO entries (
-  id, name, description, contact_name, email, from_email, tenant, vendor, phone_number, time_zone, organization_id, type, parent, lms_location_code, lend_to_borrow_ratio, hrid
+  id, name, description, contact_name, email, from_email, tenant, phone_number, time_zone, organization_id, type, parent, lms_location_code, lend_to_borrow_ratio, hrid
 ) VALUES (
-  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 )
 RETURNING *;
 
@@ -66,7 +66,6 @@ SET
   email = @email,
   from_email = @from_email,
   tenant = @tenant,
-  vendor = @vendor,
   phone_number = @phone_number,
   time_zone = @time_zone,
   organization_id = @organization_id,
@@ -99,21 +98,6 @@ RETURNING *;
 
 -- name: DeleteAllOwnedSymbols :exec
 DELETE FROM symbols WHERE owner = @owner;
-
-
--- name: CreateServiceEndpoint :one
-INSERT INTO service_endpoints (
-  entry, name, type, address
-) VALUES (
-  @entry,
-  @name,
-  @type,
-  @address
-)
-RETURNING *;
-
--- name: DeleteAllOwnedServiceEndpoints :exec
-DELETE FROM service_endpoints WHERE entry = @entry;
 
 
 -- name: CreateAddress :one
