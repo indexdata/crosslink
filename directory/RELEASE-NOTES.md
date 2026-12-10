@@ -38,6 +38,32 @@
 - The migration export no longer copies the tenant's NCIP and ILL settings onto
   branches; branches inherit them. Branch records exported by earlier versions keep
   overriding inherited values until they are re-imported or cleared with PATCH `null`.
+- Address components gain the named types `Department`, `Premise`,
+  `PostalCodeOrTown`, `PostBox`, `PostOffice` and `Country`. A component's type
+  now determines its meaning and `seq` only orders components; `Country` is a
+  free-text name and `CountryCode` an ISO 3166-1 alpha-2 code. Migration
+  `032_named_address_components` converts addresses laid out as the earlier
+  Directory UI wrote them, where every component is at its UI position (`Other`
+  at `seq` 0, 1, 3, 7 or 8, `Thoroughfare` 2, `Locality` 4, `AdministrativeArea`
+  5, `PostalCode` 6, `CountryCode` 9): those `Other` components get their named
+  types, and a non-empty `CountryCode` that is not a two-letter code becomes
+  `Country`. Other addresses, including those imported with the earlier
+  migration export, are left unchanged; re-import them with the current export,
+  which replaces an entry's addresses. Two-letter `CountryCode` values are
+  trimmed and upper-cased in every address. The check is by position alone, so
+  an earlier-export address with no country code and only `Other` lines at UI
+  positions is also converted. The down migration is best effort: named
+  components return to the UI positions even where other components now use
+  them, and a `Country` becomes `CountryCode` at `seq` 9, or `Other` when the
+  address already has a `CountryCode`. Deploy it before a Directory UI that writes the new types. The
+  migration export maps each legacy address line type to the same named type
+  and emits `CountryCode` only for country codes (`GB-*` becomes `GB`;
+  `generic` is omitted; a blank `countrycode` line stays `CountryCode`). The
+  broker sends a `CountryCode` that is a recognized ISO 3166-1 alpha-2 or
+  alpha-3 country code, trimmed and upper-cased, as the ISO18626 country,
+  reducing a subdivision code such as `GB-ENG` to `GB` and falling back to
+  `Country`; other `CountryCode` values, such as `generic` or a placeholder
+  like `nil`, are not sent.
 
 - Add configurable Evergreen, Horizon, Polaris and Symphony host profiles, including
   catalog identifier transformations and MARC/OPAC availability and loan-policy

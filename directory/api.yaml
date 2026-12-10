@@ -1343,7 +1343,11 @@ components:
           type: string
           description: Tenant that owns the entry; only consortial administrators may set this field.
         vendor:
-          $ref: '#/components/schemas/EntryVendor'
+          description: Deprecated, use illConfig.iso18626Vendor. This Directory does not store it and rejects a write that sets it.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Vendor
+          allOf:
+            - $ref: '#/components/schemas/EntryVendor'
         phoneNumber:
           type: string
         lmsLocationCode:
@@ -1405,6 +1409,9 @@ components:
               items:
                 $ref: '#/components/schemas/AddressProperties'
             endpoints:
+              description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+              deprecated: true
+              x-deprecated-reason: use illConfig.iso18626Url
               type: array
               items:
                 $ref: '#/components/schemas/ServiceEndpointProperties'
@@ -1521,7 +1528,12 @@ components:
 
     AddressComponentType:
       type: string
-      enum: [Thoroughfare, Locality, AdministrativeArea, PostalCode, CountryCode, Other]
+      enum: [Department, Premise, Thoroughfare, PostalCodeOrTown, Locality, AdministrativeArea, PostalCode, PostBox, PostOffice, Country, CountryCode, Other]
+      description: >-
+        Identifies what an address line holds. The type alone determines a
+        component's meaning; seq only orders components. Country is the
+        free-text country name and CountryCode is an ISO 3166-1 alpha-2 code.
+        Other is an unclassified line.
 
     MarcAvailabilityOperator:
       type: string
@@ -1595,15 +1607,6 @@ components:
       properties:
         symbol: { type: string, minLength: 1 }
         authority: { type: string, minLength: 1 }
-
-    ImportServiceEndpointProperties:
-      type: object
-      additionalProperties: false
-      required: [name, type, address]
-      properties:
-        name: { type: string }
-        type: { type: string }
-        address: { type: string }
 
     ImportClosureProperties:
       type: object
@@ -1909,7 +1912,7 @@ components:
     ImportEntryDataProperties:
       type: object
       additionalProperties: false
-      required: [name, type, parent, description, organizationId, contactName, email, fromEmail, tenant, vendor, phoneNumber, lmsLocationCode, hrid, timeZone, symbols, endpoints, addresses, closures, lmsConfig, catalogConfig, illConfig, holdingsPolicy]
+      required: [name, type, parent, description, organizationId, contactName, email, fromEmail, tenant, phoneNumber, lmsLocationCode, hrid, timeZone, symbols, addresses, closures, lmsConfig, catalogConfig, illConfig, holdingsPolicy]
       properties:
         name: { type: string, minLength: 1 }
         type: { $ref: '#/components/schemas/EntryType' }
@@ -1921,8 +1924,6 @@ components:
         email: { type: [string, "null"] }
         fromEmail: { type: [string, "null"] }
         tenant: { type: [string, "null"] }
-        vendor:
-          anyOf: [{ $ref: '#/components/schemas/EntryVendor' }, { type: "null" }]
         phoneNumber: { type: [string, "null"] }
         lmsLocationCode: { type: [string, "null"] }
         lendToBorrowRatio:
@@ -1935,9 +1936,6 @@ components:
         symbols:
           type: array
           items: { $ref: '#/components/schemas/ImportSymbolProperties' }
-        endpoints:
-          type: array
-          items: { $ref: '#/components/schemas/ImportServiceEndpointProperties' }
         addresses:
           type: array
           items: { $ref: '#/components/schemas/ImportAddress' }
@@ -2189,6 +2187,9 @@ components:
               x-inheritance-root: Consortium
               x-inherit-lists: merge
             endpoints:
+              description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+              deprecated: true
+              x-deprecated-reason: use illConfig.iso18626Url
               type: array
               items:
                 $ref: '#/components/schemas/ServiceEndpoint'
@@ -2326,11 +2327,11 @@ components:
           description: Minimum cost configured for ILL requests. Omitted or null inherits the parent's value; 0 means no minimum cost.
         iso18626Url:
           type: string
-          description: URL of the ISO18626 service. When set, used instead of an ISO18626 service from endpoints. Branches inherit their institution's URL together with iso18626Vendor; consortium values are not inherited.
+          description: URL of the ISO18626 service. Branches inherit their institution's URL together with iso18626Vendor; consortium values are not inherited.
           x-inheritance-root: Institution
           x-merge-unit: iso18626Peer
         iso18626Vendor:
-          description: ISO18626 service vendor. Used only when iso18626Url is non-empty. Inherited together with iso18626Url.
+          description: ISO18626 service vendor. Without iso18626Url it alone identifies the peer, as for a CrossLink library the broker hosts. Inherited together with iso18626Url.
           allOf:
             - $ref: '#/components/schemas/EntryVendor'
           x-inheritance-root: Institution
@@ -2591,10 +2592,12 @@ components:
           description: >-
             Optional publication year query template using {term}, for example
             dc.date = {term} for CQL or @attr 1=30 {term} for PQF. No default.
-            When non-empty and publicationDate is supplied, the date must be
-            exactly four ASCII digits (YYYY). The year clause is ANDed with
-            each lookup query; it is never searched alone. An absent publication
-            date or an absent/empty template omits the clause.
+            When non-empty, the first run of exactly four ASCII digits in
+            publicationDate is used as the year, so values such as [2004],
+            c2004, 2004. or 2004-2006 search for 2004. The year clause is ANDed
+            with each lookup query; it is never searched alone. An absent
+            publication date, a date without a four-digit year (for example
+            [199-?]), or an absent/empty template omits the clause.
       additionalProperties: false
     MetadataParserConfig:
       type: object
@@ -2719,6 +2722,9 @@ components:
           type: [string, "null"]
           description: Tenant that owns the entry; only consortial administrators may modify this field.
         vendor:
+          description: Deprecated, use illConfig.iso18626Vendor. This Directory does not store it and rejects a write that sets it.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Vendor
           anyOf:
             - $ref: '#/components/schemas/EntryVendor'
             - type: "null"
@@ -2763,7 +2769,9 @@ components:
           items:
             $ref: '#/components/schemas/SymbolProperties'
         endpoints:
-          description: Replaces the entry's whole list of service endpoints. Null removes them all.
+          description: Deprecated, use illConfig.iso18626Url. This Directory does not store service endpoints and rejects a write that sets them.
+          deprecated: true
+          x-deprecated-reason: use illConfig.iso18626Url
           type: [array, "null"]
           items:
             $ref: '#/components/schemas/ServiceEndpointProperties'
@@ -3130,7 +3138,7 @@ components:
         seq:
           type: integer
           format: int32
-          description: Sequence number for ordering components
+          description: Display order of the component within its address; it does not determine the component's meaning
         type:
           $ref: '#/components/schemas/AddressComponentType'
         value:

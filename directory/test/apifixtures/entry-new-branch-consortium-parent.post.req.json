@@ -4,12 +4,5 @@
   "symbols": [
     {"authority":"TEST", "symbol":"NWBRCH"}
   ],
-  "parent" : "00000000-0000-0000-0000-000000000004",
-  "endpoints": [
-    {
-      "name": "Primary",
-      "type": "ISO18626",
-      "address": "https://some.host.tld/path"
-    }
-  ]
+  "parent" : "00000000-0000-0000-0000-000000000004"
 }

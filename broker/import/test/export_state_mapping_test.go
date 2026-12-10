@@ -142,7 +142,9 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 		{"audit with a cancelled barcode", "picking", "loan", nil, "ITEM_PENDING", nil},
 		{"copy or loan", "picking", "copy-or-loan", nil, "SEARCHING", nil},
 		{"copy", "picking", "copy", nil, "WILL_SUPPLY", nil},
-		{"awaiting pull slip", "pull-slip", "loan", nil, "WILL_SUPPLY", nil},
+		{"awaiting pull slip", "pull-slip", "loan", nil, "WILL_SUPPLY",
+			[]exportedItem{{ID: "awaiting pull slip:selected-item", Barcode: "audit-barcode", CallNumber: "746.14 KES", LMSRequestID: "hold"}}},
+		{"awaiting pull slip without audit", "pull-slip", "loan", nil, "WILL_SUPPLY", nil},
 		{"errored loan with a volume", "error", "loan", nil, "ITEM_PENDING",
 			[]exportedItem{{ID: "volume-7", Barcode: "seventh"}}},
 		{"borrowed volume", "received", "loan", nil, "RECEIVED",
@@ -175,6 +177,7 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 			('volume-9', 'audit with a cancelled barcode', '32085000000009', 'cancelled');
 		UPDATE request_volume SET rv_temporary_item_barcode = 'temporary' WHERE rv_id = 'volume-8';
 		UPDATE patron_request SET pr_local_call_number = 'CD781.66' WHERE pr_id = 'barcode from current hold';
+		UPDATE patron_request SET pr_local_call_number = '746.14 KES' WHERE pr_id = 'awaiting pull slip';
 
 		INSERT INTO protocol_audit (pa_id, pa_patron_request, pa_protocol_type, pa_date_created, pa_response_body)
 		SELECT audit_id, request_id, 'NCIP', occurred_at::timestamp, format(

@@ -253,7 +253,6 @@ func TestConcurrentImportDoesNotDeadlockEntryPatch(t *testing.T) {
 			Type:      "Branch",
 			Parent:    &parentUUID,
 			Symbols:   []model.SymbolRef{{Authority: "TEST", Symbol: "ANINST"}},
-			Endpoints: []model.ServiceEndpoint{},
 			Addresses: []model.Address{},
 			Closures:  []model.Closure{},
 		},

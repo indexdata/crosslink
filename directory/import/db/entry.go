@@ -333,7 +333,7 @@ func writeEntry(ctx context.Context, queries *db.Queries, existing db.Entry, exi
 	if exists {
 		err := queries.UpdateEntry(ctx, db.UpdateEntryParams{
 			Name: data.Name, Description: data.Description, ContactName: data.ContactName, Email: data.Email, FromEmail: data.FromEmail,
-			Tenant: data.Tenant, Vendor: data.Vendor, PhoneNumber: data.PhoneNumber, TimeZone: data.TimeZone,
+			Tenant: data.Tenant, PhoneNumber: data.PhoneNumber, TimeZone: data.TimeZone,
 			OrganizationID: data.OrganizationID, Type: data.Type, Parent: parentID, LmsLocationCode: data.LMSLocationCode,
 			LendToBorrowRatio: data.LendToBorrowRatio, Hrid: data.HRID, ID: existing.ID,
 		})
@@ -342,14 +342,14 @@ func writeEntry(ctx context.Context, queries *db.Queries, existing db.Entry, exi
 	created, err := queries.CreateImportedEntry(ctx, db.CreateImportedEntryParams{
 		ID:   id,
 		Name: data.Name, Description: data.Description, ContactName: data.ContactName, Email: data.Email, FromEmail: data.FromEmail,
-		Tenant: data.Tenant, Vendor: data.Vendor, PhoneNumber: data.PhoneNumber, TimeZone: data.TimeZone,
+		Tenant: data.Tenant, PhoneNumber: data.PhoneNumber, TimeZone: data.TimeZone,
 		OrganizationID: data.OrganizationID, Type: data.Type, Parent: parentID, LmsLocationCode: data.LMSLocationCode,
 		LendToBorrowRatio: data.LendToBorrowRatio, Hrid: data.HRID,
 	})
 	return created.ID, err
 }
 
-// replaceEntryChildren replaces the symbols, endpoints, addresses and closures
+// replaceEntryChildren replaces the symbols, addresses and closures
 // the entry owns with the import record's values.
 func replaceEntryChildren(ctx context.Context, queries *db.Queries, entryID uuid.UUID, data model.EntryData) error {
 	if err := queries.DeleteAllOwnedSymbols(ctx, entryID); err != nil {
@@ -357,14 +357,6 @@ func replaceEntryChildren(ctx context.Context, queries *db.Queries, entryID uuid
 	}
 	for _, symbol := range data.Symbols {
 		if _, err := queries.CreateSymbol(ctx, db.CreateSymbolParams{Owner: entryID, Authority: symbol.Authority, Symbol: symbol.Symbol}); err != nil {
-			return err
-		}
-	}
-	if err := queries.DeleteAllOwnedServiceEndpoints(ctx, entryID); err != nil {
-		return err
-	}
-	for _, endpoint := range data.Endpoints {
-		if _, err := queries.CreateServiceEndpoint(ctx, db.CreateServiceEndpointParams{Entry: entryID, Name: endpoint.Name, Type: endpoint.Type, Address: endpoint.Address}); err != nil {
 			return err
 		}
 	}

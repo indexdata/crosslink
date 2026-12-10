@@ -100,7 +100,6 @@ func TestImportContractReusesDirectoryCreationObjectsAndEnums(t *testing.T) {
 			require.NotContains(t, contract.Components.Schemas, redundantAlias)
 		}
 		requireArrayItemsSchemaRef(t, contract, "ImportEntryData", "symbols", "ImportSymbolProperties")
-		requireArrayItemsSchemaRef(t, contract, "ImportEntryData", "endpoints", "ImportServiceEndpointProperties")
 		requireArrayItemsSchemaRef(t, contract, "ImportEntryData", "closures", "ImportClosureProperties")
 		requireArrayItemsSchemaRef(t, contract, "ImportAddress", "addressComponents", "AddressComponent")
 		requirePropertySchemaRef(t, contract, "Entry", "type", "EntryType")
@@ -194,11 +193,6 @@ func TestSharedCreationObjectsPreserveImportValidation(t *testing.T) {
 			name:       "service endpoint rejects unknown fields",
 			schemaName: "AddEntryServiceEndpoint",
 			value:      map[string]any{"name": "ISO", "type": "ISO18626", "address": "https://example.test", "unknown": true},
-		},
-		{
-			name:       "import service endpoint rejects an id",
-			schemaName: "ImportServiceEndpointProperties",
-			value:      map[string]any{"name": "ISO", "type": "ISO18626", "address": "https://example.test", "id": "40b853dd-d1de-4d30-838b-f16c938f80c0"},
 		},
 		{
 			name:       "address component rejects unknown fields",
