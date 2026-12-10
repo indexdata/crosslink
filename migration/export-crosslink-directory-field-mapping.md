@@ -52,10 +52,10 @@ stops export before NDJSON output.
 | mod-rs source | CrossLink field | Mapping |
 | --- | --- | --- |
 | `address.addr_label` | `data.addresses[].type` | `default`, `shipping`, `billing`, and `other` become `Default`, `Shipping`, `Billing`, and `Other`. Any other value also becomes `Other`. |
-| `address_line.al_seq` | `data.addresses[].addressComponents[].seq` | Cast to an integer. |
-| Address-line `refdata_value.rdv_value` through `address_line.al_type_rv_fk` | `data.addresses[].addressComponents[].type` | `thoroughfare`, `locality`, `administrativearea`, `postalcode`, and `countrycode` become the corresponding title-cased CrossLink values. Other values become `Other`. |
+| `address_line.al_seq` | `data.addresses[].addressComponents[].seq` | Cast to an integer. It orders components and does not determine their meaning. |
+| Address-line `refdata_value.rdv_value` through `address_line.al_type_rv_fk` | `data.addresses[].addressComponents[].type` | `department`, `premise`, `thoroughfare`, `postalcodeortown`, `locality`, `administrativearea`, `postalcode`, `postbox`, `postoffice`, `country`, and `countrycode` become the CrossLink type of the same name. `country` holds a free-text country name. A `countrycode` line becomes `CountryCode`, trimmed and upper-cased, only when its value is a two-letter code, and stays `CountryCode` unchanged when blank; otherwise it becomes `Country`. Other values become `Other`. |
 | `address_line.al_value` | `data.addresses[].addressComponents[].value` | Copied directly. |
-| `address.addr_country_code` | Additional `addressComponents[]` item | Appended as a `CountryCode` component after the existing components when no country-code address line already exists. |
+| `address.addr_country_code` | Additional `addressComponents[]` item | The legacy address-plugin selector. A two-letter code is upper-cased and a `GB-*` subdivision becomes `GB`; either is appended as a `CountryCode` component after the existing components when no valid country-code address line already exists. Other values, such as the generic plugin's `generic`, are omitted. |
 | `address.owner_id` | Address ownership | Associates the address with its directory entry. |
 
 ## Local entry selection

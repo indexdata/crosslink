@@ -17,6 +17,12 @@ const lendToBorrowRatioMaxLength = 15
 
 var lendToBorrowRatioPattern = regexp.MustCompile(`^((0{0,3}[1-9]|0{0,2}[1-9][0-9]|0?[1-9][0-9]{2}|[1-9][0-9]{3})(\.[0-9]{1,2})?|0{1,4}\.([1-9][0-9]?|0[1-9])):((0{0,3}[1-9]|0{0,2}[1-9][0-9]|0?[1-9][0-9]{2}|[1-9][0-9]{3})(\.[0-9]{1,2})?|0{1,4}\.([1-9][0-9]?|0[1-9]))$`)
 
+// addressComponentTypes mirrors AddressComponentType in directory/api.yaml.
+var addressComponentTypes = []string{
+	"Department", "Premise", "Thoroughfare", "PostalCodeOrTown", "Locality", "AdministrativeArea",
+	"PostalCode", "PostBox", "PostOffice", "Country", "CountryCode", "Other",
+}
+
 type ConflictPolicy string
 
 const (
@@ -197,7 +203,7 @@ func (a *EntryAggregate) NormalizeAndValidate() error {
 			return fmt.Errorf("invalid address type: %s", address.Type)
 		}
 		for _, component := range address.Components {
-			if !oneOf(component.Type, "Thoroughfare", "Locality", "AdministrativeArea", "PostalCode", "CountryCode", "Other") {
+			if !oneOf(component.Type, addressComponentTypes...) {
 				return fmt.Errorf("invalid address component type: %s", component.Type)
 			}
 		}

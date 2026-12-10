@@ -1528,7 +1528,12 @@ components:
 
     AddressComponentType:
       type: string
-      enum: [Thoroughfare, Locality, AdministrativeArea, PostalCode, CountryCode, Other]
+      enum: [Department, Premise, Thoroughfare, PostalCodeOrTown, Locality, AdministrativeArea, PostalCode, PostBox, PostOffice, Country, CountryCode, Other]
+      description: >-
+        Identifies what an address line holds. The type alone determines a
+        component's meaning; seq only orders components. Country is the
+        free-text country name and CountryCode is an ISO 3166-1 alpha-2 code.
+        Other is an unclassified line.
 
     MarcAvailabilityOperator:
       type: string
@@ -2587,10 +2592,12 @@ components:
           description: >-
             Optional publication year query template using {term}, for example
             dc.date = {term} for CQL or @attr 1=30 {term} for PQF. No default.
-            When non-empty and publicationDate is supplied, the date must be
-            exactly four ASCII digits (YYYY). The year clause is ANDed with
-            each lookup query; it is never searched alone. An absent publication
-            date or an absent/empty template omits the clause.
+            When non-empty, the first run of exactly four ASCII digits in
+            publicationDate is used as the year, so values such as [2004],
+            c2004, 2004. or 2004-2006 search for 2004. The year clause is ANDed
+            with each lookup query; it is never searched alone. An absent
+            publication date, a date without a four-digit year (for example
+            [199-?]), or an absent/empty template omits the clause.
       additionalProperties: false
     MetadataParserConfig:
       type: object
@@ -3127,7 +3134,7 @@ components:
         seq:
           type: integer
           format: int32
-          description: Sequence number for ordering components
+          description: Display order of the component within its address; it does not determine the component's meaning
         type:
           $ref: '#/components/schemas/AddressComponentType'
         value:
