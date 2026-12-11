@@ -52,9 +52,8 @@ func loadAncestors(ctx context.Context, queries *db.Queries, entries []Entry) (m
 // annotated lists, such as closures, with their merged view. configs holds
 // each entry's stored containers.
 //
-// If the caller may not see sensitive data on an ancestor, a nonempty
-// protected string inherited from it becomes policy.Mask. Empty strings stay
-// empty and absent fields stay absent. The caller must still sanitize each
+// If the caller may not see sensitive data on an ancestor, a protected value
+// inherited from it becomes policy.Mask. The caller must still sanitize each
 // resolved entry according to its own visibility.
 func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, authData *auth.AuthData, entries []Entry, configs []storedconfig.Configs) error {
 	if a.inheritance == nil || len(entries) == 0 {

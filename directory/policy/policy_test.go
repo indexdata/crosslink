@@ -360,6 +360,11 @@ func TestResolveProtectedValues(t *testing.T) {
 	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
 		resolve(t, p, level(policy.TypeBranch, "T", `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as the mask")
 
+	empty := level(policy.TypeInstitution, "T", `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": ""}}`)
+	empty.Redact = true
+	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
+		resolve(t, p, level(policy.TypeBranch, "T", `{}`), empty)["lmsConfig"], "a hidden empty value is masked too")
+
 	unset := level(policy.TypeInstitution, "T", `{"lmsConfig": {"vendor": "Horizon"}}`)
 	unset.Redact = true
 	branch := level(policy.TypeBranch, "T", `{"lmsConfig": {"toAgency": "BR"}}`)

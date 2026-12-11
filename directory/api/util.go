@@ -156,10 +156,13 @@ func PgTimestampToDatePtr(ts pgtype.Timestamp) *types.Date {
 }
 
 // Sanitize hides the fields of target that are tagged protected:"true", for a
-// caller who may not see them. A string that is set becomes policy.Mask and
-// an unset or empty one is left as it is, so the caller can still tell
-// whether there is a value. A field of another kind is emptied, unless it is
-// an unset pointer. Nested structs are searched, lists are not.
+// caller who may not see them. A string pointer that is set becomes
+// policy.Mask, even when it points to an empty string, so the caller can tell
+// that there is a value but not what it is. A nil pointer stays nil. A plain
+// string has no unset state, so an empty one counts as unset and stays empty.
+// Any other protected field, such as a list or a struct, is replaced by its
+// empty value. Protected fields in nested structs are hidden too, but not
+// those inside lists.
 func Sanitize[T any](target *T) error {
 	if target == nil {
 		return errors.New("target is nil")
@@ -249,12 +252,10 @@ func hideProtectedValue(v reflect.Value) error {
 
 		switch elemType.Kind() {
 		case reflect.String:
-			if v.Elem().Len() > 0 {
-				// A new pointer, so that a string shared with another struct is not changed.
-				ptr := reflect.New(elemType)
-				ptr.Elem().SetString(policy.Mask)
-				v.Set(ptr)
-			}
+			// A new pointer, so that a string shared with another struct is not changed.
+			ptr := reflect.New(elemType)
+			ptr.Elem().SetString(policy.Mask)
+			v.Set(ptr)
 			return nil
 
 		case reflect.Slice:
