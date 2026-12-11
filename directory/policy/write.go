@@ -7,14 +7,20 @@ import (
 	"strings"
 )
 
-// Violation is a supplied value that the entry type may not store.
+// Violation is a supplied value that may not be stored.
 type Violation struct {
 	// Path is the dotted field path, such as lmsConfig.address.
 	Path      string
 	EntryType string
+	// Masked marks a protected field set to Mask. Other violations are
+	// values that the entry type may not store.
+	Masked bool
 }
 
 func (v Violation) Error() string {
+	if v.Masked {
+		return fmt.Sprintf("%s cannot be set to %q, which stands for a hidden value", v.Path, Mask)
+	}
 	return fmt.Sprintf("%s is not editable on %s", v.Path, v.EntryType)
 }
 
@@ -24,7 +30,9 @@ func (v Violation) Error() string {
 // Null values are always allowed: they remove a local value, even where the
 // entry type may not set one. A supplied value equal to the corresponding
 // value in stored (the entry's current local configuration, keyed by
-// container) is allowed as a no-op. Violations are returned in path order.
+// container) is allowed as a no-op. A protected field set to Mask is always a
+// violation, because a client that sends it is writing back a value it could
+// not see. Violations are returned in path order.
 func (p *Policy) CheckWrite(entryType string, supplied map[string]json.RawMessage, stored map[string]json.RawMessage) ([]Violation, error) {
 	var violations []Violation
 	for _, name := range p.names {
@@ -50,7 +58,12 @@ func (p *Policy) CheckWrite(entryType string, supplied map[string]json.RawMessag
 			}
 		}
 		for child, childValue := range children {
-			if isNull(childValue) || container.Child(child).Editable(entryType) {
+			field := container.Child(child)
+			if field.Protected && jsonEqual(childValue, maskedValue) {
+				violations = append(violations, Violation{Path: name + "." + child, EntryType: entryType, Masked: true})
+				continue
+			}
+			if isNull(childValue) || field.Editable(entryType) {
 				continue
 			}
 			if current, ok := storedChildren[child]; ok && jsonEqual(childValue, current) {

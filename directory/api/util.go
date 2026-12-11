@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/oapi-codegen/nullable"
 	"github.com/oapi-codegen/runtime/types"
+
+	"github.com/indexdata/crosslink/directory/policy"
 )
 
 func strPtr(str string) *string {
@@ -153,6 +155,14 @@ func PgTimestampToDatePtr(ts pgtype.Timestamp) *types.Date {
 	return &date
 }
 
+// Sanitize hides the fields of target that are tagged protected:"true", for a
+// caller who may not see them. A string pointer that is set becomes
+// policy.Mask, even when it points to an empty string, so the caller can tell
+// that there is a value but not what it is. A nil pointer stays nil. A plain
+// string has no unset state, so an empty one counts as unset and stays empty.
+// Any other protected field, such as a list or a struct, is replaced by its
+// empty value. Protected fields in nested structs are hidden too, but not
+// those inside lists.
 func Sanitize[T any](target *T) error {
 	if target == nil {
 		return errors.New("target is nil")
@@ -168,10 +178,10 @@ func Sanitize[T any](target *T) error {
 		return errors.New("target must point to a struct")
 	}
 
-	return clearProtectedStruct(v)
+	return hideProtectedFields(v)
 }
 
-func clearProtectedStruct(v reflect.Value) error {
+func hideProtectedFields(v reflect.Value) error {
 	t := v.Type()
 
 	for i := 0; i < v.NumField(); i++ {
@@ -184,7 +194,7 @@ func clearProtectedStruct(v reflect.Value) error {
 		}
 
 		if fieldType.Tag.Get("protected") == "true" {
-			if err := clearProtectedValue(fieldValue); err != nil {
+			if err := hideProtectedValue(fieldValue); err != nil {
 				return fmt.Errorf("field %q: %w", fieldType.Name, err)
 			}
 			continue
@@ -193,12 +203,12 @@ func clearProtectedStruct(v reflect.Value) error {
 		// Only recurse into untagged nested structs/pointers to structs.
 		switch fieldValue.Kind() {
 		case reflect.Struct:
-			if err := clearProtectedStruct(fieldValue); err != nil {
+			if err := hideProtectedFields(fieldValue); err != nil {
 				return err
 			}
 		case reflect.Pointer:
 			if !fieldValue.IsNil() && fieldValue.Elem().Kind() == reflect.Struct {
-				if err := clearProtectedStruct(fieldValue.Elem()); err != nil {
+				if err := hideProtectedFields(fieldValue.Elem()); err != nil {
 					return err
 				}
 			}
@@ -208,14 +218,16 @@ func clearProtectedStruct(v reflect.Value) error {
 	return nil
 }
 
-func clearProtectedValue(v reflect.Value) error {
+func hideProtectedValue(v reflect.Value) error {
 	if !v.CanSet() {
 		return errors.New("field cannot be set")
 	}
 
 	switch v.Kind() {
 	case reflect.String:
-		v.SetString("")
+		if v.Len() > 0 {
+			v.SetString(policy.Mask)
+		}
 		return nil
 
 	case reflect.Slice:
@@ -233,12 +245,16 @@ func clearProtectedValue(v reflect.Value) error {
 		return nil
 
 	case reflect.Pointer:
+		if v.IsNil() {
+			return nil
+		}
 		elemType := v.Type().Elem()
 
 		switch elemType.Kind() {
 		case reflect.String:
+			// A new pointer, so that a string shared with another struct is not changed.
 			ptr := reflect.New(elemType)
-			ptr.Elem().SetString("")
+			ptr.Elem().SetString(policy.Mask)
 			v.Set(ptr)
 			return nil
 
