@@ -1673,6 +1673,11 @@ components:
         requestItemPickupLocationEnabled: { type: [boolean, "null"] }
         requesterPickupLocation: { type: [string, "null"] }
         supplierPickupLocation: { type: [string, "null"] }
+        pickLocationCodes:
+          type: [array, "null"]
+          description: ILS location codes for items supplied by this institution or branch. On import, `null` or omission clears any existing codes.
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
         requesterPatronPattern: { type: [string, "null"] }
         patronProfiles:
           anyOf: [{ $ref: '#/components/schemas/PatronProfiles' }, { type: "null" }]
@@ -2992,6 +2997,15 @@ components:
           description: Pickup location code used when acting as supplying agency. Never inherited.
           x-inheritance-root: none
           x-editable-on: [Institution, Branch]
+        pickLocationCodes:
+          type: array
+          description: ILS location codes for items supplied by this institution or branch. Each code can appear only once across an institution and its branches. Codes are case-sensitive, and surrounding whitespace is trimmed. Branches do not inherit this list. For the pickup code sent in NCIP messages, see `supplierPickupLocation`.
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+          x-inheritance-root: none
+          x-editable-on: [Institution, Branch]
         requesterPatronPattern:
           type: string
           description: "'{requesterSymbol}' occurrences are replaced with requesting agency ISIL"
@@ -3079,6 +3093,13 @@ components:
           type: [string, "null"]
         supplierPickupLocation:
           type: [string, "null"]
+        pickLocationCodes:
+          type: [array, "null"]
+          description: Omit the field to keep the current list. An array replaces it. Both `[]` and `null` clear all codes.
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
         requesterPatronPattern:
           type: [string, "null"]
         patronProfiles:

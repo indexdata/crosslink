@@ -38,6 +38,7 @@ func TestCompilePolicyTable(t *testing.T) {
 		{"lmsConfig", "fromAgencyAuthentication", policy.TypeInstitution, []string{policy.TypeInstitution}, "ncipConnection"},
 		{"lmsConfig", "requesterPickupLocation", policy.RootNone, []string{policy.TypeInstitution, policy.TypeBranch}, ""},
 		{"lmsConfig", "supplierPickupLocation", policy.RootNone, []string{policy.TypeInstitution, policy.TypeBranch}, ""},
+		{"lmsConfig", "pickLocationCodes", policy.RootNone, []string{policy.TypeInstitution, policy.TypeBranch}, ""},
 		{"illConfig", "maxRequestsPerPatron", policy.TypeConsortium, []string{policy.TypeConsortium, policy.TypeInstitution}, ""},
 		{"illConfig", "iso18626Url", policy.TypeInstitution, []string{policy.TypeConsortium, policy.TypeInstitution}, "iso18626Peer"},
 		{"illConfig", "iso18626Vendor", policy.TypeInstitution, []string{policy.TypeConsortium, policy.TypeInstitution}, "iso18626Peer"},

@@ -200,6 +200,14 @@ func handleEntryCQL(cqlString string, noBaseArgs int) (pgcql.Query, error) {
 	fb.SetColumn("COALESCE((e.configs->'illConfig'->>'isPickupLocation')::boolean, FALSE)")
 	def.AddField("isPickupLocation", fb)
 
+	// The array expression already references the current entry, so TRUE
+	// satisfies the query builder's join condition.
+	codes := pgcql.NewFieldExistsString(
+		"jsonb_array_elements_text(e.configs->'lmsConfig'->'pickLocationCodes')",
+		"AS pick_code(value)", "TRUE", "pick_code.value").
+		WithField(pgcql.NewFieldString().WithLikeOps().WithExact())
+	def.AddField("pickLocationCode", codes)
+
 	def.AddField("symbol", &fieldEntrySymbol{index: "symbol", ownerColumn: "e.id"})
 	def.AddField("parentSymbol", &fieldEntrySymbol{index: "parentSymbol", ownerColumn: "e.parent"})
 
@@ -735,6 +743,14 @@ func (a ApiImpl) AddEntry(ctx context.Context, request AddEntryRequestObject) (A
 	if message != "" {
 		return AddEntry400JSONResponse{badRequest(message)}, nil
 	}
+	// For a new branch, the parent lock serializes code claims with sibling writes.
+	clash, err := domain.PickLocationCodeClash(ctx, qtx, insertedEntry.ID, string(entryType), request.Body.Parent, configs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to check pick location codes: %w", err)
+	}
+	if clash != "" {
+		return AddEntry400JSONResponse{badRequest(clash)}, nil
+	}
 	if len(configs) > 0 {
 		if err := qtx.UpdateEntryConfigs(ctx, db.UpdateEntryConfigsParams{ID: insertedEntry.ID, Configs: configs}); err != nil {
 			return nil, fmt.Errorf("failed to store configuration: %w", err)
@@ -940,6 +956,18 @@ func (a ApiImpl) UpdateEntry(ctx context.Context, request UpdateEntryRequestObje
 	}
 	if message != "" {
 		return UpdateEntry400JSONResponse{badRequest(message)}, nil
+	}
+	if _, lmsSupplied := supplied[storedconfig.LmsConfig]; lmsSupplied || parentChanged || resultingType != orig.Type {
+		// Code edits must hold the institution row lock through commit. For an
+		// institution PATCH this is the entry lock. For a branch PATCH it is
+		// the parent lock, taken on the new parent when the branch moves.
+		clash, err := domain.PickLocationCodeClash(ctx, qtx, orig.ID, resultingType, parent, configs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check pick location codes: %w", err)
+		}
+		if clash != "" {
+			return UpdateEntry400JSONResponse{badRequest(clash)}, nil
+		}
 	}
 	if changed {
 		if err := qtx.UpdateEntryConfigs(ctx, db.UpdateEntryConfigsParams{ID: orig.ID, Configs: configs}); err != nil {

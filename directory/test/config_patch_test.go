@@ -32,7 +32,7 @@ var fullContainers = map[string]string{
 		"lookupUserEnabled":true,"acceptItemEnabled":false,"checkInItemEnabled":true,"checkOutItemEnabled":false,
 		"requestItemEnabled":true,"itemLocation":"STACKS","requestItemRequestType":"Hold",
 		"requestItemRequestScopeType":"Item","bibItemScopeName":"Title","requestItemBibIdCode":"SYSNUMBER",
-		"requestItemPickupLocationEnabled":true,"requesterPickupLocation":"REQ","supplierPickupLocation":"SUP",
+		"requestItemPickupLocationEnabled":true,"requesterPickupLocation":"REQ","supplierPickupLocation":"SUP","pickLocationCodes":["MAIN","STACKS"],
 		"requesterPatronPattern":"{patron}","patronProfiles":[{"code":"STAFF","name":"Staff","canCreateRequests":true}]
 	}`,
 	"catalogConfig": `{
@@ -157,6 +157,8 @@ func TestConfigPatchFields(t *testing.T) {
 			{"empty address and fromAgency are unset", `{"address":"","fromAgency":""}`, `{"address":null,"fromAgency":null}`},
 			{"patron profiles replace", `{"patronProfiles":[{"code":"UG","name":"Undergraduate","canCreateRequests":false}]}`,
 				`{"patronProfiles":[{"code":"UG","name":"Undergraduate","canCreateRequests":false}]}`},
+			{"pick location codes replace", `{"pickLocationCodes":[" ANNEX "]}`, `{"pickLocationCodes":["ANNEX"]}`},
+			{"empty pick location codes", `{"pickLocationCodes":[]}`, `{"pickLocationCodes":[]}`},
 		}},
 		{"catalogConfig", fullContainers["catalogConfig"], []patchCase{
 			{"scalars", `{"profile":"Sierra","metadataUpdateMode":"none"}`, `{"profile":"Sierra","metadataUpdateMode":"none"}`},
