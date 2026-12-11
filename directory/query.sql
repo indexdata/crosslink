@@ -156,6 +156,17 @@ RETURNING *;
 -- container the entry should keep.
 UPDATE entries SET configs = @configs WHERE id = @id;
 
+-- name: PickLocationCodeHolder :one
+-- Find another entry in the same institution that already holds one of the proposed codes.
+SELECT e.id, e.name, held.code::text AS code
+FROM entries e
+CROSS JOIN LATERAL jsonb_array_elements_text(e.configs->'lmsConfig'->'pickLocationCodes') AS held(code)
+WHERE (e.id = @institution OR e.parent = @institution)
+  AND e.id <> @entry
+  AND held.code = ANY(@codes::text[])
+ORDER BY e.name, e.id, held.code
+LIMIT 1;
+
 -- name: CreateEntryTier :one
 INSERT INTO entry_tiers (
   entry, tier
