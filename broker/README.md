@@ -916,9 +916,16 @@ CrossLink delivery uses the same fields. Transparent local fulfillment
 the LMS adapter. It requires a selected local supplier belonging to the borrowing
 request and preserves the original request's bibliographic identifier.
 Catalog parsing or availability lookup without a holdings policy does not select
-an item ID. The selected holding's call number, when available, is persisted
-with its item ID and sent in `supplierInfo.callNumber`. Both fields are cleared
-when a new availability lookup invalidates the previous selection.
+an item ID. The located supplier also keeps the call number, location and
+shelving location of the holding it was located from, or of the holding a
+deferred policy selects, even when that holding has no item ID. These fields are
+replaced or cleared together with the item ID when a new availability lookup
+invalidates the previous selection. The request sends them in the first
+`supplierInfo`: the call number in `callNumber`, and the locations in
+`summaryHoldings` as `Location: <location> | Shelving: <shelving>`, with only
+the part that has a value when the other is empty. A value that contains ` | `
+is left out. Call numbers and summary holdings that the requester sent in
+`supplierInfo` are not passed on.
 
 `bibRecordId` is a read-only shared-index ID (VuFind UUID or Trove ANBD record ID),
 derived from `illRequest`: `bibliographicInfo.supplierUniqueRecordId` for borrowing,
