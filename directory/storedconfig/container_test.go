@@ -32,3 +32,30 @@ func TestMergeHoldingsParsers(t *testing.T) {
 		})
 	}
 }
+
+func TestPickLocationCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, codes string
+		want        []string
+		err         string
+	}{
+		{"trimmed", `[" MAIN ", "main", "A B\t"]`, []string{"MAIN", "main", "A B"}, ""},
+		{"empty list", `[]`, []string{}, ""},
+		{"empty code", `["MAIN", "  "]`, nil, "must not contain an empty code"},
+		{"repeated code", `["MAIN", "STACKS", "MAIN "]`, nil, `lists code "MAIN" more than once`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			normalized, err := Normalize(LmsConfig, json.RawMessage(`{"pickLocationCodes":`+tc.codes+`}`))
+			require.NoError(t, err)
+			err = Check(LmsConfig, normalized)
+			if tc.err != "" {
+				require.ErrorContains(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			codes, err := PickLocationCodes(normalized)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, codes)
+		})
+	}
+}
