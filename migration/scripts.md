@@ -328,6 +328,10 @@ Lending requests export each volume with a usable item barcode. The selected
 item barcode supplies a fallback when no volume can be exported, provided that
 barcode does not belong to a cancelled volume.
 
+The export uses the volume title when available. If it is blank or matches the
+item barcode, the export uses the request title. If the request title is also
+blank or matches the barcode, the item title is omitted.
+
 Exported lending items carry the request's pick location and shelving location.
 The export uses each location's display name, with its code as a fallback.
 
