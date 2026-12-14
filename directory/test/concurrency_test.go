@@ -293,6 +293,49 @@ func TestConcurrentImportDoesNotDeadlockEntryPatch(t *testing.T) {
 	require.NoError(t, <-importDone)
 }
 
+// Without the shared institution lock, two branches could both see a code
+// as available and claim it.
+func TestBranchPickCodePatchWaitsForInstitution(t *testing.T) {
+	tree := setupInheritanceTree(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	blocker, err := dbpool.Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = blocker.Rollback(ctx) }()
+	_, err = blocker.Exec(ctx, `SELECT id FROM entries WHERE id=$1 FOR UPDATE`, tree.institution)
+	require.NoError(t, err)
+
+	patchDone := make(chan int, 1)
+	go func() {
+		response, _ := jsonReq(t, http.MethodPatch, entryPath(tree.branch),
+			`{"lmsConfig":{"pickLocationCodes":["BR"]}}`, consortialHeaders)
+		patchDone <- response.StatusCode
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		queryErr := dbpool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname=current_database()
+				AND pid <> pg_backend_pid()
+				AND wait_event_type='Lock'
+				AND query LIKE '%EntryByIdForUpdate%'
+		)`).Scan(&waiting)
+		return queryErr == nil && waiting
+	}, 2*time.Second, 10*time.Millisecond)
+	select {
+	case status := <-patchDone:
+		require.FailNow(t, "patch answered while the institution was locked", "status %d", status)
+	default:
+	}
+	require.NoError(t, blocker.Commit(ctx))
+	select {
+	case status := <-patchDone:
+		require.Equal(t, http.StatusNoContent, status)
+	case <-ctx.Done():
+		require.FailNow(t, "patch did not finish", ctx.Err())
+	}
+}
+
 func TestConcurrentAssignmentImportsDoNotDeadlockEntryPatch(t *testing.T) {
 	for _, testCase := range []struct {
 		name      string
