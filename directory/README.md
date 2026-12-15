@@ -516,6 +516,19 @@ omission preserves the value and `null` removes the local value, so a branch
 inherits again. An empty string stores "use the symbol" and blocks inheritance.
 A change reaches the broker when its cached peer data is next refreshed.
 
+### Requester source
+
+`illConfig.requesterSource` is `Patron` or `Staff`; unset means `Patron`. In
+`Staff` mode the request form treats the logged-in staff member as the requester,
+so a requesting user is optional, and the broker adds a delivery email to
+outgoing requests that carry none. The broker takes the first nonblank `email`
+from the selected pickup location, then its parent entries up to the requesting
+institution, then the requesting institution itself. Staff mode is intended for
+requesters with NCIP patron lookup disabled. The field inherits like the rest of
+`illConfig`: institutions inherit the consortium value and branches their
+institution's. Create, read, PATCH, and NDJSON import support it; PATCH `null`
+removes the local value.
+
 ### ILL configuration lists and reference defaults
 
 `illConfig.defaultCopyrightType` is the default copyright type to use for copy

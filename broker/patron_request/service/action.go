@@ -798,6 +798,11 @@ func (a *PatronRequestActionService) handleBorrowingAction(ctx common.ExtendedCo
 			status, result := logActionErrorAndReturnResult(ctx, "failed to resolve pickup location address", err)
 			return actionExecutionResult{status: status, result: result, pr: pr}
 		}
+		illRequest, err = a.applyDeliveryEmail(ctx, pr, illRequest)
+		if err != nil {
+			status, result := logActionErrorAndReturnResult(ctx, "failed to resolve delivery email", err)
+			return actionExecutionResult{status: status, result: result, pr: pr}
+		}
 		status, result, err := a.messageSender.sendBorrowingRequest(ctx, eventID, pr, illRequest)
 		return actionResultFromIllSend(ctx, status, result, err, pr)
 	case BorrowerActionReceive:
@@ -1014,20 +1019,27 @@ func enrichPatronInfo(illRequest iso18626.Request, lookupResult lms.LookupUserRe
 	return illRequest
 }
 
-func (a *PatronRequestActionService) updateMetadataBorrowingRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest, illRequest iso18626.Request) actionExecutionResult {
-	peers, _, peerErr := a.illRepo.GetCachedPeersBySymbols(ctx, []string{pr.RequesterSymbol.String}, a.directoryLookupAdapter)
-	if peerErr != nil {
-		status, result := logActionErrorAndReturnResult(ctx, "failed to get requester peer", peerErr)
-		return actionExecutionResult{status: status, result: result, pr: pr}
+// requesterPeer returns the cached peer for the request's requester symbol.
+func (a *PatronRequestActionService) requesterPeer(ctx common.ExtendedContext, pr pr_db.PatronRequest) (ill_db.Peer, error) {
+	peers, _, err := a.illRepo.GetCachedPeersBySymbols(ctx, []string{pr.RequesterSymbol.String}, a.directoryLookupAdapter)
+	if err != nil {
+		return ill_db.Peer{}, err
 	}
 	if len(peers) == 0 {
-		status, result := logActionErrorAndReturnResult(ctx, "failed to get requester peer", fmt.Errorf("no peer found for requester symbol %q", pr.RequesterSymbol.String))
-		return actionExecutionResult{status: status, result: result, pr: pr}
+		return ill_db.Peer{}, fmt.Errorf("no peer found for requester symbol %q", pr.RequesterSymbol.String)
 	}
 	if len(peers) > 1 {
 		ctx.Logger().Warn("multiple peers found for requester symbol, using first peer", "symbol", pr.RequesterSymbol.String, "peerCount", len(peers))
 	}
-	requesterPeer := peers[0]
+	return peers[0], nil
+}
+
+func (a *PatronRequestActionService) updateMetadataBorrowingRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest, illRequest iso18626.Request) actionExecutionResult {
+	requesterPeer, peerErr := a.requesterPeer(ctx, pr)
+	if peerErr != nil {
+		status, result := logActionErrorAndReturnResult(ctx, "failed to get requester peer", peerErr)
+		return actionExecutionResult{status: status, result: result, pr: pr}
+	}
 	var decisionDetails []actionDecisionDetailMetadataUpdate
 	if requesterPeer.Vendor == string(dirapi.CrossLink) {
 		detail, err := a.metadataUpdateWithDetails(ctx, &illRequest, requesterPeer)
@@ -2645,6 +2657,73 @@ func (a *PatronRequestActionService) applyPickupLocationAddress(ctx common.Exten
 	return request, nil
 }
 
+// applyDeliveryEmail adds a delivery email to requests from requesters whose
+// illConfig.requesterSource is Staff, unless the request already carries one.
+// The address is the first nonblank Directory email of the selected pickup
+// location, its parents up to the requester entry, and the requester entry.
+// Requests sent to the patron skip the pickup location, as
+// applyPickupLocationAddress does. Finding no address, or failing to look up
+// the requester, leaves the request unchanged: the email is optional and must
+// not stop the request being sent.
+func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedContext, pr pr_db.PatronRequest, request iso18626.Request) (iso18626.Request, error) {
+	if hasDeliveryEmail(request) {
+		return request, nil
+	}
+	requester, err := a.requesterPeer(ctx, pr)
+	if err != nil {
+		ctx.Logger().Warn("cannot read requester source, sending request without a Directory delivery email", "pr_id", pr.ID, "requester", pr.RequesterSymbol.String, "error", err)
+		return request, nil
+	}
+	if !common.RequesterSourceIsStaff(requester.CustomData) {
+		return request, nil
+	}
+	sendToPatron := request.PatronInfo != nil && request.PatronInfo.SendToPatron != nil && *request.PatronInfo.SendToPatron == iso18626.TypeYesNoY
+	var candidates []dirapi.Entry
+	if pr.RequesterPickupLocationID.Valid && !sendToPatron {
+		candidates, err = a.pickupLocationChain(ctx, pr)
+		if err != nil {
+			return request, err
+		}
+	}
+	candidates = append(candidates, requester.CustomData)
+	address := ""
+	for _, entry := range candidates {
+		if entry.Email != nil && strings.TrimSpace(*entry.Email) != "" {
+			address = strings.TrimSpace(*entry.Email)
+			break
+		}
+	}
+	if address == "" {
+		ctx.Logger().Debug("no Directory email for staff request delivery", "pr_id", pr.ID, "requester", pr.RequesterSymbol.String)
+		return request, nil
+	}
+	request, err = deepCopyISO18626Request(request)
+	if err != nil {
+		return request, err
+	}
+	request.RequestedDeliveryInfo = append(request.RequestedDeliveryInfo, iso18626.RequestedDeliveryInfo{
+		Address: &iso18626.Address{ElectronicAddress: &iso18626.ElectronicAddress{
+			ElectronicAddressType: iso18626.TypeSchemeValuePair{Text: string(iso18626.ElectronicAddressTypeEmail)},
+			ElectronicAddressData: address,
+		}},
+	})
+	return request, nil
+}
+
+func hasDeliveryEmail(request iso18626.Request) bool {
+	for _, info := range request.RequestedDeliveryInfo {
+		if info.Address == nil || info.Address.ElectronicAddress == nil {
+			continue
+		}
+		electronic := info.Address.ElectronicAddress
+		if strings.EqualFold(electronic.ElectronicAddressType.Text, string(iso18626.ElectronicAddressTypeEmail)) &&
+			strings.TrimSpace(electronic.ElectronicAddressData) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrInvalidPickupLocation identifies a selection the client can correct.
 // Directory availability, consistency, and database errors are not validation errors.
 var ErrInvalidPickupLocation = errors.New("invalid pickup location")
@@ -2660,23 +2739,34 @@ func (a *PatronRequestActionService) ValidateRequesterPickupLocation(ctx common.
 }
 
 func (a *PatronRequestActionService) pickupLocationEntry(ctx common.ExtendedContext, pr pr_db.PatronRequest) (dirapi.Entry, error) {
+	chain, err := a.pickupLocationChain(ctx, pr)
+	if err != nil {
+		return dirapi.Entry{}, err
+	}
+	return chain[0], nil
+}
+
+// pickupLocationChain returns the selected pickup location followed by its
+// parents, ending with the entry that holds the requester symbol.
+func (a *PatronRequestActionService) pickupLocationChain(ctx common.ExtendedContext, pr pr_db.PatronRequest) ([]dirapi.Entry, error) {
 	requesterSymbol := strings.TrimSpace(pr.RequesterSymbol.String)
 	if !pr.RequesterSymbol.Valid || requesterSymbol == "" {
-		return dirapi.Entry{}, fmt.Errorf("%w: pickup location requires a requester symbol", ErrInvalidPickupLocation)
+		return nil, fmt.Errorf("%w: pickup location requires a requester symbol", ErrInvalidPickupLocation)
 	}
 	id := uuid.UUID(pr.RequesterPickupLocationID.Bytes)
 	peer, _, err := a.illRepo.GetCachedPeerByDirectoryEntryID(ctx, id, a.directoryLookupAdapter)
 	if err != nil {
 		if errors.Is(err, ill_db.ErrDirectoryEntryNotFound) {
-			return dirapi.Entry{}, fmt.Errorf("%w: %w", ErrInvalidPickupLocation, err)
+			return nil, fmt.Errorf("%w: %w", ErrInvalidPickupLocation, err)
 		}
-		return dirapi.Entry{}, err
+		return nil, err
 	}
 	// UUID lookups use a shared cache. Require the requester
 	// symbol on the entry or an ancestor even on cache hits; tenant membership alone does not prove ownership.
-	owner := peer.CustomData
+	chain := []dirapi.Entry{peer.CustomData}
 	visited := map[uuid.UUID]bool{id: true}
 	for {
+		owner := chain[len(chain)-1]
 		if owner.Symbols != nil {
 			for _, symbol := range *owner.Symbols {
 				authority := symbol.Authority
@@ -2684,7 +2774,7 @@ func (a *PatronRequestActionService) pickupLocationEntry(ctx common.ExtendedCont
 					authority = "ISIL" // Match the directory adapter's default authority.
 				}
 				if authority+":"+symbol.Symbol == requesterSymbol {
-					return peer.CustomData, nil
+					return chain, nil
 				}
 			}
 		}
@@ -2693,19 +2783,19 @@ func (a *PatronRequestActionService) pickupLocationEntry(ctx common.ExtendedCont
 		}
 		parentID := *owner.Parent
 		if visited[parentID] {
-			return dirapi.Entry{}, fmt.Errorf("pickup location %s: cycle in directory parent chain", id)
+			return nil, fmt.Errorf("pickup location %s: cycle in directory parent chain", id)
 		}
 		visited[parentID] = true
 		parent, _, err := a.illRepo.GetCachedPeerByDirectoryEntryID(ctx, parentID, a.directoryLookupAdapter)
 		if err != nil {
 			if errors.Is(err, ill_db.ErrDirectoryEntryNotFound) {
-				return dirapi.Entry{}, fmt.Errorf("%w: pickup location %s: cannot resolve parent: %w", ErrInvalidPickupLocation, id, err)
+				return nil, fmt.Errorf("%w: pickup location %s: cannot resolve parent: %w", ErrInvalidPickupLocation, id, err)
 			}
-			return dirapi.Entry{}, fmt.Errorf("pickup location %s: cannot resolve parent: %w", id, err)
+			return nil, fmt.Errorf("pickup location %s: cannot resolve parent: %w", id, err)
 		}
-		owner = parent.CustomData
+		chain = append(chain, parent.CustomData)
 	}
-	return dirapi.Entry{}, fmt.Errorf("%w: pickup location %s is not requester institution %q or one of its branches", ErrInvalidPickupLocation, id, requesterSymbol)
+	return nil, fmt.Errorf("%w: pickup location %s is not requester institution %q or one of its branches", ErrInvalidPickupLocation, id, requesterSymbol)
 }
 
 func (a *PatronRequestActionService) requesterPickupCode(ctx common.ExtendedContext, pr pr_db.PatronRequest, lmsAdapter lms.LmsAdapter, usesPickupLocation bool) (string, error) {
