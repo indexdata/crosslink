@@ -954,6 +954,13 @@ components:
             use the pickup location from the requester LMS configuration. The selected
             entry requires an LMS pickup location code only when the configured operation
             uses it.
+        supplierPickLocationId:
+          type: string
+          format: uuid
+          readOnly: true
+          description: >-
+            Directory UUID of the institution or branch where staff retrieve the item.
+            Present only on lending requests with an assigned pick location.
         requesterSymbol:
           type: string
           description: Requester symbol
@@ -1163,10 +1170,38 @@ components:
         toState:
           type: string
           description: State after action execution
+        pickLocationChange:
+          $ref: '#/components/schemas/PickLocationChange'
       required:
         - result
         - outcome
         - fromState
+
+    PickLocationChange:
+      type: object
+      description: Returned only when `add-item` replaces an existing pick location.
+      properties:
+        previous:
+          $ref: '#/components/schemas/PickLocationRef'
+        new:
+          $ref: '#/components/schemas/PickLocationRef'
+      required:
+        - previous
+        - new
+
+    PickLocationRef:
+      type: object
+      description: Directory entry used as a pick location
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Directory entry UUID
+        name:
+          type: string
+          description: Directory entry name
+      required:
+        - id
 
     SseResult:
       type: object

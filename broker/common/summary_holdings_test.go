@@ -49,6 +49,14 @@ func TestFormatSummaryHoldingsLeavesOutSeparator(t *testing.T) {
 	}
 }
 
+func TestSummaryHoldingsTrimsValues(t *testing.T) {
+	assert.Equal(t, "Location: MAIN | Shelving: Stacks", FormatSummaryHoldings(" MAIN ", " Stacks "))
+
+	location, shelving := ParseSummaryHoldings("Location:  MAIN  | Shelving:  Stacks ")
+	assert.Equal(t, "MAIN", location)
+	assert.Equal(t, "Stacks", shelving)
+}
+
 func TestParseSummaryHoldingsIgnoresOtherText(t *testing.T) {
 	for _, text := range []string{
 		"",

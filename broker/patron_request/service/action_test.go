@@ -5871,7 +5871,7 @@ func (r *MockPrRepo) SaveItem(ctx common.ExtendedContext, params pr_db.SaveItemP
 	if r.savedItems == nil {
 		r.savedItems = []pr_db.Item{}
 	}
-	item := pr_db.Item{ID: params.ID, PrID: params.PrID, Barcode: params.Barcode, CallNumber: params.CallNumber, Title: params.Title, ItemID: params.ItemID, LmsRequestID: params.LmsRequestID, LmsItemID: params.LmsItemID, CreatedAt: params.CreatedAt, LmsStatus: pr_db.LmsStatusUnknown}
+	item := pr_db.Item{ID: params.ID, PrID: params.PrID, Barcode: params.Barcode, CallNumber: params.CallNumber, Title: params.Title, ItemID: params.ItemID, LmsRequestID: params.LmsRequestID, LmsItemID: params.LmsItemID, Location: params.Location, ShelvingLocation: params.ShelvingLocation, CreatedAt: params.CreatedAt, LmsStatus: pr_db.LmsStatusUnknown}
 	r.savedItems = append(r.savedItems, item)
 	return item, nil
 }
@@ -6404,6 +6404,11 @@ func peerWithMetadataMode(mode *dirapi.MetadataUpdateMode) ill_db.Peer {
 func (i *IllRepoMock) GetCachedPeerByDirectoryEntryID(ctx common.ExtendedContext, id uuid.UUID, directoryAdapter adapter.DirectoryLookupAdapter) (ill_db.Peer, string, error) {
 	args := i.Called(id, directoryAdapter)
 	return args.Get(0).(ill_db.Peer), args.String(1), args.Error(2)
+}
+
+func (i *IllRepoMock) CacheDirectoryEntry(ctx common.ExtendedContext, entry adapter.DirectoryEntry) (ill_db.Peer, error) {
+	args := i.Called(entry)
+	return args.Get(0).(ill_db.Peer), args.Error(1)
 }
 
 func TestHandleInvokeActionReceiveFullyAcceptedRetrySkipsPickupLookup(t *testing.T) {

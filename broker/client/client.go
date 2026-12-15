@@ -769,6 +769,7 @@ func (c *Iso18626Client) createAndSendRequestOrRequestingAgencyMessage(ctx commo
 			return events.LogErrorAndReturnResult(ctx, "unresolved holdings policy", err)
 		}
 		message, action = createRequestMessage(trCtx)
+		warnUnsentLocations(ctx, trCtx.selectedSupplier)
 	} else {
 		message, action, err = createRequestingAgencyMessage(trCtx)
 		if err != nil {
@@ -797,16 +798,14 @@ func createRequestMessage(trCtx transactionContext) (*iso18626.ISO18626Message, 
 		populateRequesterInfo(message, requesterName, deliveryAddress, email)
 	}
 	populateDeliveryAddress(message, deliveryAddress, email)
-	// Copy before replacing supplier-specific values so the stored request and other
-	// rota candidates cannot inherit this selection's item ID, call number or location.
+	// Rota candidates share the stored request's SupplierInfo slice.
 	message.Request.SupplierInfo = append([]iso18626.SupplierInfo(nil), message.Request.SupplierInfo...)
+	// Stale holdings would prevent populateSupplierInfo from adding supplier details.
 	for i := range message.Request.SupplierInfo {
 		message.Request.SupplierInfo[i].BibliographicRecordId = nil
 		message.Request.SupplierInfo[i].CallNumber = ""
 		message.Request.SupplierInfo[i].SummaryHoldings = ""
 	}
-	// Supplier details are only added when the supplier info is empty, so this runs
-	// after the clearing. An entry that held only cleared values then counts as empty.
 	if common.IllConfigBool(trCtx.selectedSupplierPeer.CustomData, appendSupplierInfo, func(c dirapi.IllConfig) *bool { return c.IncludeSupplierInfo }) {
 		supplierName, suppAgencyId, supplierAddress, _ := getPeerInfo(trCtx.selectedSupplierPeer, trCtx.selectedSupplier.SupplierSymbol)
 		populateSupplierInfo(message, supplierName, suppAgencyId, supplierAddress)
@@ -831,6 +830,18 @@ func createRequestMessage(trCtx transactionContext) (*iso18626.ISO18626Message, 
 		}
 	}
 	return message, ill_db.RequestAction
+}
+
+func warnUnsentLocations(ctx common.ExtendedContext, supplier *ill_db.LocatedSupplier) {
+	for _, holding := range []struct{ field, value string }{
+		{"location", supplier.Location.String},
+		{"shelvingLocation", supplier.ShelvingLocation.String},
+	} {
+		if strings.TrimSpace(holding.value) != "" && common.FormatSummaryHoldings(holding.value, "") == "" {
+			ctx.Logger().Warn("leaving holdings value out of the request because it contains the summaryHoldings separator",
+				"field", holding.field, "value", holding.value, "supplierSymbol", supplier.SupplierSymbol)
+		}
+	}
 }
 
 func createRequestingAgencyMessage(trCtx transactionContext) (*iso18626.ISO18626Message, iso18626.TypeAction, error) {

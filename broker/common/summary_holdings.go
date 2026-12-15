@@ -8,11 +8,10 @@ const (
 	summaryHoldingsSeparator = " | "
 )
 
-// FormatSummaryHoldings writes a holding's location and shelving location for the ISO18626
-// supplierInfo summaryHoldings field, as "Location: <location> | Shelving: <shelving>".
-// An empty value is left out with its label, and so is a value that contains " | ",
-// which could not be read back. Both values empty, or both left out, give an empty string.
+// FormatSummaryHoldings encodes location and shelf for ISO 18626 summaryHoldings.
+// It trims both values and skips empty values and those containing " | ".
 func FormatSummaryHoldings(location, shelvingLocation string) string {
+	location, shelvingLocation = strings.TrimSpace(location), strings.TrimSpace(shelvingLocation)
 	var parts []string
 	if summaryHoldingsValue(location) {
 		parts = append(parts, summaryHoldingsLocation+location)
@@ -27,11 +26,8 @@ func summaryHoldingsValue(value string) bool {
 	return value != "" && !strings.Contains(value, summaryHoldingsSeparator)
 }
 
-// ParseSummaryHoldings reads text written by FormatSummaryHoldings. It returns empty
-// strings for text in any other form.
-//
-// The location ends at the separator together with the shelving label, not at the
-// separator alone, so a value that starts or ends with "|" is read back whole.
+// ParseSummaryHoldings reads and trims the tagged location and shelf.
+// It returns two empty strings for unrecognized text.
 func ParseSummaryHoldings(text string) (location, shelvingLocation string) {
 	rest, hasLocation := strings.CutPrefix(text, summaryHoldingsLocation)
 	if !hasLocation {
@@ -39,11 +35,12 @@ func ParseSummaryHoldings(text string) (location, shelvingLocation string) {
 		if !ok || !summaryHoldingsValue(shelving) {
 			return "", ""
 		}
-		return "", shelving
+		return "", strings.TrimSpace(shelving)
 	}
+	// Match the label too so a trailing pipe stays part of the location.
 	location, shelvingLocation, hasShelving := strings.Cut(rest, summaryHoldingsSeparator+summaryHoldingsShelving)
 	if !summaryHoldingsValue(location) || hasShelving && !summaryHoldingsValue(shelvingLocation) {
 		return "", ""
 	}
-	return location, shelvingLocation
+	return strings.TrimSpace(location), strings.TrimSpace(shelvingLocation)
 }

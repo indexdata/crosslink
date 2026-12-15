@@ -708,7 +708,6 @@ func (s *SupplierLocator) updateAvailabilitySupplier(ctx common.ExtendedContext,
 	return current, err
 }
 
-// optionalText stores an empty string as NULL.
 func optionalText(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: value != ""}
 }

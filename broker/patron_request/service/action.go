@@ -1,6 +1,7 @@
 package prservice
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -141,6 +142,8 @@ type actionParams struct {
 	Note               string                     `json:"note,omitempty"`
 	Barcode            string                     `json:"barcode,omitempty"`
 	CallNumber         string                     `json:"callNumber,omitempty"`
+	Location           string                     `json:"location,omitempty"`
+	ShelvingLocation   string                     `json:"shelvingLocation,omitempty"`
 	Title              string                     `json:"title,omitempty"`
 	LoanCondition      string                     `json:"loanCondition,omitempty"`
 	Cost               *float64                   `json:"cost,omitempty"`
@@ -1752,13 +1755,11 @@ func (a *PatronRequestActionService) willSupplyLenderRequest(ctx common.Extended
 // behind.
 func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.ExtendedContext, pr pr_db.PatronRequest, lmsAdapter lms.LmsAdapter, illRequest iso18626.Request) (pr_db.PatronRequest, string, error) {
 	requestID := strings.TrimSpace(illRequest.Header.RequestingAgencyRequestId)
-	items := []pr_db.Item{}
+	items, err := a.prRepo.GetItemsByPrId(ctx, pr.ID)
+	if err != nil {
+		return pr, "failed to get existing items", err
+	}
 	if requestID != "" {
-		var err error
-		items, err = a.prRepo.GetItemsByPrId(ctx, pr.ID)
-		if err != nil {
-			return pr, "failed to get existing items", err
-		}
 		for _, item := range items {
 			if item.LmsRequestID.Valid && strings.TrimSpace(item.LmsRequestID.String) != "" {
 				return pr, "", nil
@@ -1781,13 +1782,8 @@ func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.Extended
 		return pr, "LMS RequestItem failed", err
 	}
 	if response == nil {
-		if requestID == "" {
-			items, err = a.prRepo.GetItemsByPrId(ctx, pr.ID)
-			if err != nil {
-				return pr, "failed to get existing items", err
-			}
-		}
-		if err := a.attachSelectedLenderItem(ctx, pr, illRequest, identifier.ItemID, items); err != nil {
+		pr, err = a.attachSelectedLenderItem(ctx, pr, illRequest, identifier.ItemID, items)
+		if err != nil {
 			return pr, "failed to save selected item", err
 		}
 		return pr, "", nil
@@ -1822,7 +1818,21 @@ func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.Extended
 	if itemID == "" {
 		itemID = identifier.BibliographicID
 	}
+	// A title-level hold may reserve a copy at a different location.
+	requestLocation, requestShelving := requestHoldingsLocation(illRequest)
+	lmsLocation := strings.TrimSpace(response.Location)
+	location := cmp.Or(lmsLocation, requestLocation)
+	shelvingLocation := strings.TrimSpace(response.ShelvingLocation)
+	if shelvingLocation == "" && (lmsLocation == "" || lmsLocation == requestLocation) {
+		shelvingLocation = requestShelving
+	}
+	// CopyOrLoan can reserve a copy at shipping after staff have assigned a branch.
+	pickLocation := pr.SupplierPickLocationID
+	if len(items) == 0 && location != "" {
+		pickLocation = a.itemPickLocation(ctx, pr, location)
+	}
 	// Commit the reservation identifier and LMS status together, after the LMS call.
+	updatedPr := pr
 	err = a.prRepo.WithTxFunc(ctx, func(repo pr_db.PrRepo) error {
 		savedItem, err := repo.SaveItem(ctx, pr_db.SaveItemParams{
 			ID:               uuid.NewString(),
@@ -1833,14 +1843,19 @@ func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.Extended
 			LmsItemID:        getDbText(response.ItemID),
 			Title:            getDbTextPtr(&title),
 			CallNumber:       getDbTextPtr(&callNumber),
-			Location:         getDbTextPtr(&response.Location),
-			ShelvingLocation: getDbTextPtr(&response.ShelvingLocation),
+			Location:         getDbTextPtr(&location),
+			ShelvingLocation: getDbTextPtr(&shelvingLocation),
 			Barcode:          barcode,
 		})
 		if err != nil {
 			return err
 		}
-		return repo.SetItemLmsStatus(ctx, pr_db.SetItemLmsStatusParams{ID: savedItem.ID, LmsStatus: pr_db.LmsStatusRequested, LmsDueDate: savedItem.LmsDueDate})
+		err = repo.SetItemLmsStatus(ctx, pr_db.SetItemLmsStatusParams{ID: savedItem.ID, LmsStatus: pr_db.LmsStatusRequested, LmsDueDate: savedItem.LmsDueDate})
+		if err != nil {
+			return err
+		}
+		updatedPr, err = setSupplierPickLocation(ctx, repo, pr, pickLocation)
+		return err
 	})
 	if err != nil {
 		if cancelErr := lmsAdapter.CancelRequestItem(lmsRequestID, userID); cancelErr != nil {
@@ -1848,16 +1863,25 @@ func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.Extended
 		}
 		return pr, "failed to save item", err
 	}
-	return pr, "", nil
+	return updatedPr, "", nil
+}
+
+// The next update must use the returned request's UpdatedAt.
+func setSupplierPickLocation(ctx common.ExtendedContext, repo pr_db.PrRepo, pr pr_db.PatronRequest, id pgtype.UUID) (pr_db.PatronRequest, error) {
+	if pr.SupplierPickLocationID == id {
+		return pr, nil
+	}
+	pr.SupplierPickLocationID = id
+	return repo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(pr))
 }
 
 // attachSelectedLenderItem uses the policy-selected copy when the LMS skips
 // RequestItem. Existing volumes take precedence, including staff replacements.
 // No LMS reservation or requested status is recorded for this manual item.
-func (a *PatronRequestActionService) attachSelectedLenderItem(ctx common.ExtendedContext, pr pr_db.PatronRequest, request iso18626.Request, itemID string, items []pr_db.Item) error {
+func (a *PatronRequestActionService) attachSelectedLenderItem(ctx common.ExtendedContext, pr pr_db.PatronRequest, request iso18626.Request, itemID string, items []pr_db.Item) (pr_db.PatronRequest, error) {
 	barcode := strings.TrimSpace(itemID)
 	if barcode == "" || len(items) != 0 {
-		return nil
+		return pr, nil
 	}
 	var callNumber string
 	for _, supplier := range request.SupplierInfo {
@@ -1866,16 +1890,34 @@ func (a *PatronRequestActionService) attachSelectedLenderItem(ctx common.Extende
 			break
 		}
 	}
-	_, err := a.prRepo.SaveItem(ctx, pr_db.SaveItemParams{
-		ID:         uuid.NewString(),
-		CreatedAt:  pgtype.Timestamp{Valid: true, Time: time.Now()},
-		PrID:       pr.ID,
-		ItemID:     getDbText(itemID),
-		Barcode:    barcode,
-		Title:      getDbText(request.BibliographicInfo.Title),
-		CallNumber: getDbText(callNumber),
+	location, shelvingLocation := requestHoldingsLocation(request)
+	pickLocation := pr.SupplierPickLocationID
+	if !pickLocation.Valid {
+		pickLocation = a.itemPickLocation(ctx, pr, location)
+	}
+	updatedPr := pr
+	err := a.prRepo.WithTxFunc(ctx, func(repo pr_db.PrRepo) error {
+		_, err := repo.SaveItem(ctx, pr_db.SaveItemParams{
+			ID:               uuid.NewString(),
+			CreatedAt:        pgtype.Timestamp{Valid: true, Time: time.Now()},
+			PrID:             pr.ID,
+			ItemID:           getDbText(itemID),
+			Barcode:          barcode,
+			Title:            getDbText(request.BibliographicInfo.Title),
+			CallNumber:       getDbText(callNumber),
+			Location:         getDbTextPtr(&location),
+			ShelvingLocation: getDbTextPtr(&shelvingLocation),
+		})
+		if err != nil {
+			return err
+		}
+		updatedPr, err = setSupplierPickLocation(ctx, repo, pr, pickLocation)
+		return err
 	})
-	return err
+	if err != nil {
+		return pr, err
+	}
+	return updatedPr, nil
 }
 
 func (a *PatronRequestActionService) addItemLenderRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest, params actionParams) actionExecutionResult {
@@ -1901,15 +1943,23 @@ func (a *PatronRequestActionService) addItemLenderRequest(ctx common.ExtendedCon
 	}
 	callNumber := strings.TrimSpace(params.CallNumber)
 	itemID := strings.TrimSpace(params.ItemID)
-	updatedPr, err := a.editSupplierItems(ctx, pr, func(repo pr_db.PrRepo) error {
+	location := strings.TrimSpace(params.Location)
+	shelvingLocation := strings.TrimSpace(params.ShelvingLocation)
+	pickLocation, pickLocationChange, failure := a.addedItemPickLocation(ctx, pr, items, location)
+	if failure != nil {
+		return *failure
+	}
+	updatedPr, err := a.editSupplierItems(ctx, pr, pickLocation, func(repo pr_db.PrRepo) error {
 		_, err := repo.SaveItem(ctx, pr_db.SaveItemParams{
-			ID:         uuid.NewString(),
-			CreatedAt:  pgtype.Timestamp{Valid: true, Time: time.Now()},
-			PrID:       pr.ID,
-			ItemID:     getDbTextPtr(&itemID),
-			Title:      getDbTextPtr(&title),
-			CallNumber: getDbTextPtr(&callNumber),
-			Barcode:    barcode,
+			ID:               uuid.NewString(),
+			CreatedAt:        pgtype.Timestamp{Valid: true, Time: time.Now()},
+			PrID:             pr.ID,
+			ItemID:           getDbTextPtr(&itemID),
+			Title:            getDbTextPtr(&title),
+			CallNumber:       getDbTextPtr(&callNumber),
+			Location:         getDbTextPtr(&location),
+			ShelvingLocation: getDbTextPtr(&shelvingLocation),
+			Barcode:          barcode,
 		})
 		return err
 	})
@@ -1917,7 +1967,48 @@ func (a *PatronRequestActionService) addItemLenderRequest(ctx common.ExtendedCon
 		status, result := logActionErrorAndReturnResult(ctx, "failed to save item", err)
 		return actionExecutionResult{status: status, result: result, pr: pr}
 	}
-	return actionExecutionResult{status: events.EventStatusSuccess, pr: updatedPr}
+	result := &events.EventResult{CommonEventData: events.CommonEventData{ActionResult: &events.ActionResult{
+		Outcome:            ActionOutcomeSuccess,
+		PickLocationChange: pickLocationChange,
+	}}}
+	return actionExecutionResult{status: events.EventStatusSuccess, result: result, pr: updatedPr}
+}
+
+// Only the first item can change the pick location.
+func (a *PatronRequestActionService) addedItemPickLocation(ctx common.ExtendedContext, pr pr_db.PatronRequest, items []pr_db.Item, location string) (pgtype.UUID, *events.PickLocationChange, *actionExecutionResult) {
+	fail := func(message string, err error) (pgtype.UUID, *events.PickLocationChange, *actionExecutionResult) {
+		status, result := logActionErrorAndReturnResult(ctx, message, err)
+		return pr.SupplierPickLocationID, nil, &actionExecutionResult{status: status, result: result, pr: pr}
+	}
+	current := pr.SupplierPickLocationID
+	if len(items) > 0 {
+		if !current.Valid || location == "" {
+			return current, nil, nil
+		}
+		accepted, err := a.pickLocationAcceptsCode(ctx, pr, location)
+		if err != nil {
+			return fail("failed to check item location against pick location", err)
+		}
+		if !accepted {
+			return fail(fmt.Sprintf("item location %q belongs to a different entry than pick location %s", location, uuid.UUID(current.Bytes)), nil)
+		}
+		return current, nil, nil
+	}
+	entry, err := a.LookupPickLocation(ctx, pr.SupplierSymbol.String, location)
+	if err != nil {
+		return fail("failed to look up pick location", err)
+	}
+	if entry == nil {
+		return current, nil, nil
+	}
+	next := pickLocationID(entry)
+	if !current.Valid || current == next {
+		return next, nil, nil
+	}
+	return next, &events.PickLocationChange{
+		Previous: a.pickLocationRef(ctx, uuid.UUID(current.Bytes)),
+		New:      events.PickLocationRef{ID: *entry.Id, Name: entry.Name},
+	}, nil
 }
 
 func (a *PatronRequestActionService) removeItemLenderRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest, params actionParams, lmsAdapter lms.LmsAdapter) actionExecutionResult {
@@ -1957,7 +2048,7 @@ func (a *PatronRequestActionService) removeItemLenderRequest(ctx common.Extended
 			return actionExecutionResult{status: status, result: result, pr: pr}
 		}
 	}
-	updatedPr, err := a.editSupplierItems(ctx, pr, func(repo pr_db.PrRepo) error {
+	updatedPr, err := a.editSupplierItems(ctx, pr, pr.SupplierPickLocationID, func(repo pr_db.PrRepo) error {
 		return repo.DeleteItemById(ctx, item.ID)
 	})
 	if err != nil {

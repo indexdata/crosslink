@@ -1284,7 +1284,6 @@ func TestRequestItemMappingClearsStaleSupplierCopy(t *testing.T) {
 	old := &iso18626.BibliographicRecordId{BibliographicRecordIdentifier: "old-copy"}
 	sup := &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP", LocalID: getPgText("bib"), ItemID: getPgText("new-copy"), CallNumber: getPgText("QA 76")}
 	ctx := createTransactionContext(events.Event{}, sup, &ill_db.Peer{}, common.BrokerModeTransparent)
-	// Each entry names a supplier, so both are kept once their stale copies are cleared.
 	firstCode := &iso18626.TypeAgencyId{AgencyIdType: iso18626.TypeSchemeValuePair{Text: "ISIL"}, AgencyIdValue: "FIRST"}
 	secondCode := &iso18626.TypeAgencyId{AgencyIdType: iso18626.TypeSchemeValuePair{Text: "ISIL"}, AgencyIdValue: "SECOND"}
 	ctx.transaction.IllTransactionData.SupplierInfo = []iso18626.SupplierInfo{{SupplierCode: firstCode, BibliographicRecordId: old, CallNumber: "old call"}, {SupplierCode: secondCode, BibliographicRecordId: old, CallNumber: "other call"}}
@@ -1316,7 +1315,6 @@ func TestCreateRequestMessageSendsLocationWithoutItem(t *testing.T) {
 		assert.Equal(t, "QA 76", info.CallNumber)
 		assert.Equal(t, "Location: MAIN | Shelving: Stacks", info.SummaryHoldings)
 		assert.Nil(t, info.BibliographicRecordId)
-		// The requester's entry held only values that are cleared, so the supplier's details are added.
 		if assert.NotNil(t, info.SupplierCode) {
 			assert.Equal(t, "SUP1", info.SupplierCode.AgencyIdValue)
 		}
