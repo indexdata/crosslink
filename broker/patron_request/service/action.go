@@ -2725,13 +2725,15 @@ func hasPatronEmail(request iso18626.Request) bool {
 	if request.PatronInfo == nil {
 		return false
 	}
-	data := ""
+	var electronic *iso18626.ElectronicAddress
 	for _, addr := range request.PatronInfo.Address {
 		if addr.ElectronicAddress != nil {
-			data = addr.ElectronicAddress.ElectronicAddressData
+			electronic = addr.ElectronicAddress
 		}
 	}
-	return data != ""
+	return electronic != nil &&
+		strings.EqualFold(electronic.ElectronicAddressType.Text, string(iso18626.ElectronicAddressTypeEmail)) &&
+		strings.TrimSpace(electronic.ElectronicAddressData) != ""
 }
 
 func hasDeliveryEmail(request iso18626.Request) bool {
