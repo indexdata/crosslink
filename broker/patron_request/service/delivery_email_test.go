@@ -198,46 +198,61 @@ func TestApplyDeliveryEmailSortOrder(t *testing.T) {
 	}
 }
 
-// A request sent to the patron keeps the patron's email: the client copies it
-// into requestedDeliveryInfo only when no delivery email is present yet.
-func TestApplyDeliveryEmailSendToPatronKeepsPatronEmail(t *testing.T) {
+// A staff request sent to the patron delivers to the patron's own email when
+// there is one, added here because the client skips it when another electronic
+// delivery address exists.
+func TestApplyDeliveryEmailSendToPatronUsesPatronEmail(t *testing.T) {
 	pr := pr_db.PatronRequest{RequesterSymbol: pgtype.Text{String: "ISIL:MAIN", Valid: true}}
 	yes := iso18626.TypeYesNoY
-	patronEmail := func(data string) iso18626.Address {
+	electronic := func(kind iso18626.ElectronicAddressType, data string) iso18626.Address {
 		return iso18626.Address{ElectronicAddress: &iso18626.ElectronicAddress{
-			ElectronicAddressType: iso18626.TypeSchemeValuePair{Text: string(iso18626.ElectronicAddressTypeEmail)},
+			ElectronicAddressType: iso18626.TypeSchemeValuePair{Text: string(kind)},
 			ElectronicAddressData: data,
 		}}
 	}
-
-	t.Run("patron email kept", func(t *testing.T) {
-		repo := new(IllRepoMock)
-		request := iso18626.Request{PatronInfo: &iso18626.PatronInfo{SendToPatron: &yes, Address: []iso18626.Address{patronEmail("patron@example.org")}}}
-		result, err := (&PatronRequestActionService{illRepo: repo}).applyDeliveryEmail(appCtx, pr, request)
-		require.NoError(t, err)
-		require.Equal(t, request, result)
-		repo.AssertNotCalled(t, "GetCachedPeersBySymbols", mock.Anything, mock.Anything)
-	})
-
-	t.Run("blank patron email falls back to requester", func(t *testing.T) {
-		repo := new(IllRepoMock)
-		repo.On("GetCachedPeersBySymbols", []string{"ISIL:MAIN"}, mock.Anything).
-			Return([]ill_db.Peer{{CustomData: dirapi.Entry{Symbols: pickupSymbols("MAIN"), Email: new("tenant@example.org"), IllConfig: requesterSourceConfig(dirapi.RequesterSourceStaff)}}}, "", nil)
-		request := iso18626.Request{PatronInfo: &iso18626.PatronInfo{SendToPatron: &yes, Address: []iso18626.Address{patronEmail("")}}}
-		result, err := (&PatronRequestActionService{illRepo: repo}).applyDeliveryEmail(appCtx, pr, request)
-		require.NoError(t, err)
-		require.Equal(t, []string{"tenant@example.org"}, deliveryEmails(result))
-	})
-
-	t.Run("patron email ignored when not sent to patron", func(t *testing.T) {
-		repo := new(IllRepoMock)
-		repo.On("GetCachedPeersBySymbols", []string{"ISIL:MAIN"}, mock.Anything).
-			Return([]ill_db.Peer{{CustomData: dirapi.Entry{Symbols: pickupSymbols("MAIN"), Email: new("tenant@example.org"), IllConfig: requesterSourceConfig(dirapi.RequesterSourceStaff)}}}, "", nil)
-		request := iso18626.Request{PatronInfo: &iso18626.PatronInfo{Address: []iso18626.Address{patronEmail("patron@example.org")}}}
-		result, err := (&PatronRequestActionService{illRepo: repo}).applyDeliveryEmail(appCtx, pr, request)
-		require.NoError(t, err)
-		require.Equal(t, []string{"tenant@example.org"}, deliveryEmails(result))
-	})
+	ftp := iso18626.RequestedDeliveryInfo{SortOrder: 1, Address: new(electronic(iso18626.ElectronicAddressTypeFtp, "ftp://example.org/in"))}
+	requesterPeers := func(source dirapi.RequesterSource) []ill_db.Peer {
+		return []ill_db.Peer{{CustomData: dirapi.Entry{Symbols: pickupSymbols("MAIN"), Email: new("tenant@example.org"), IllConfig: requesterSourceConfig(source)}}}
+	}
+	for _, tc := range []struct {
+		name         string
+		source       dirapi.RequesterSource
+		sendToPatron bool
+		patron       []iso18626.Address
+		delivery     []iso18626.RequestedDeliveryInfo
+		want         []string
+	}{
+		{name: "patron email used", source: dirapi.RequesterSourceStaff, sendToPatron: true,
+			patron: []iso18626.Address{electronic(iso18626.ElectronicAddressTypeEmail, "patron@example.org")}, want: []string{"patron@example.org"}},
+		{name: "patron email added beside FTP option", source: dirapi.RequesterSourceStaff, sendToPatron: true,
+			patron:   []iso18626.Address{electronic(iso18626.ElectronicAddressTypeEmail, "patron@example.org")},
+			delivery: []iso18626.RequestedDeliveryInfo{ftp}, want: []string{"ftp://example.org/in", "patron@example.org"}},
+		{name: "non-email patron address falls back to requester", source: dirapi.RequesterSourceStaff, sendToPatron: true,
+			patron: []iso18626.Address{electronic("URL", "https://example.org/patron")}, want: []string{"tenant@example.org"}},
+		{name: "blank patron email falls back to requester", source: dirapi.RequesterSourceStaff, sendToPatron: true,
+			patron: []iso18626.Address{electronic(iso18626.ElectronicAddressTypeEmail, " ")}, want: []string{"tenant@example.org"}},
+		{name: "patron email ignored when not sent to patron", source: dirapi.RequesterSourceStaff,
+			patron: []iso18626.Address{electronic(iso18626.ElectronicAddressTypeEmail, "patron@example.org")}, want: []string{"tenant@example.org"}},
+		{name: "patron mode unchanged", source: dirapi.RequesterSourcePatron, sendToPatron: true,
+			patron:   []iso18626.Address{electronic(iso18626.ElectronicAddressTypeEmail, "patron@example.org")},
+			delivery: []iso18626.RequestedDeliveryInfo{ftp}, want: []string{"ftp://example.org/in"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := new(IllRepoMock)
+			repo.On("GetCachedPeersBySymbols", []string{"ISIL:MAIN"}, mock.Anything).Return(requesterPeers(tc.source), "", nil)
+			patronInfo := &iso18626.PatronInfo{Address: tc.patron}
+			if tc.sendToPatron {
+				patronInfo.SendToPatron = &yes
+			}
+			request := iso18626.Request{PatronInfo: patronInfo, RequestedDeliveryInfo: tc.delivery}
+			result, err := (&PatronRequestActionService{illRepo: repo}).applyDeliveryEmail(appCtx, pr, request)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, deliveryEmails(result))
+			if tc.source == dirapi.RequesterSourcePatron {
+				require.Equal(t, request, result)
+			}
+		})
+	}
 }
 
 // A staff request without a patron, from a requester with NCIP disabled,

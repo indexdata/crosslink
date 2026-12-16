@@ -2661,13 +2661,16 @@ func (a *PatronRequestActionService) applyPickupLocationAddress(ctx common.Exten
 // illConfig.requesterSource is Staff, unless the request already carries one.
 // The address is the first nonblank Directory email of the selected pickup
 // location, its parents up to the requester entry, and the requester entry.
-// Requests sent to the patron skip the pickup location, as
-// applyPickupLocationAddress does. Finding no address, or failing to look up
+// Requests sent to the patron use the patron's own email from PatronInfo when
+// there is one, else the requester entry, skipping the pickup location as
+// applyPickupLocationAddress does. The email is added here rather than left to
+// the client's forwarding, which skips the patron email when any electronic
+// delivery address (such as FTP) exists. Finding no address, or failing to look up
 // the requester, leaves the request unchanged: the email is optional and must
 // not stop the request being sent.
 func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedContext, pr pr_db.PatronRequest, request iso18626.Request) (iso18626.Request, error) {
 	sendToPatron := request.PatronInfo != nil && request.PatronInfo.SendToPatron != nil && *request.PatronInfo.SendToPatron == iso18626.TypeYesNoY
-	if hasDeliveryEmail(request) || (sendToPatron && hasPatronEmail(request)) {
+	if hasDeliveryEmail(request) {
 		return request, nil
 	}
 	requester, err := a.requesterPeer(ctx, pr)
@@ -2678,19 +2681,24 @@ func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedConte
 	if !common.RequesterSourceIsStaff(requester.CustomData) {
 		return request, nil
 	}
-	var candidates []dirapi.Entry
-	if pr.RequesterPickupLocationID.Valid && !sendToPatron {
-		candidates, err = a.pickupLocationChain(ctx, pr)
-		if err != nil {
-			return request, err
-		}
-	}
-	candidates = append(candidates, requester.CustomData)
 	address := ""
-	for _, entry := range candidates {
-		if entry.Email != nil && strings.TrimSpace(*entry.Email) != "" {
-			address = strings.TrimSpace(*entry.Email)
-			break
+	if sendToPatron {
+		address = patronDeliveryEmail(request)
+	}
+	if address == "" {
+		var candidates []dirapi.Entry
+		if pr.RequesterPickupLocationID.Valid && !sendToPatron {
+			candidates, err = a.pickupLocationChain(ctx, pr)
+			if err != nil {
+				return request, err
+			}
+		}
+		candidates = append(candidates, requester.CustomData)
+		for _, entry := range candidates {
+			if entry.Email != nil && strings.TrimSpace(*entry.Email) != "" {
+				address = strings.TrimSpace(*entry.Email)
+				break
+			}
 		}
 	}
 	if address == "" {
@@ -2717,23 +2725,20 @@ func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedConte
 	return request, nil
 }
 
-// hasPatronEmail reports whether the client will copy a patron email into
-// requestedDeliveryInfo for a request sent to the patron. It mirrors
-// populateDeliveryAddress in broker/client, which uses the last electronic
-// address in PatronInfo.Address.
-func hasPatronEmail(request iso18626.Request) bool {
+// patronDeliveryEmail returns the first nonblank Email electronic address in
+// PatronInfo.Address, or "" when there is none.
+func patronDeliveryEmail(request iso18626.Request) string {
 	if request.PatronInfo == nil {
-		return false
+		return ""
 	}
-	var electronic *iso18626.ElectronicAddress
 	for _, addr := range request.PatronInfo.Address {
-		if addr.ElectronicAddress != nil {
-			electronic = addr.ElectronicAddress
+		electronic := addr.ElectronicAddress
+		if electronic != nil && strings.EqualFold(electronic.ElectronicAddressType.Text, string(iso18626.ElectronicAddressTypeEmail)) &&
+			strings.TrimSpace(electronic.ElectronicAddressData) != "" {
+			return strings.TrimSpace(electronic.ElectronicAddressData)
 		}
 	}
-	return electronic != nil &&
-		strings.EqualFold(electronic.ElectronicAddressType.Text, string(iso18626.ElectronicAddressTypeEmail)) &&
-		strings.TrimSpace(electronic.ElectronicAddressData) != ""
+	return ""
 }
 
 func hasDeliveryEmail(request iso18626.Request) bool {
