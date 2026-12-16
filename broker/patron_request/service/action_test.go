@@ -6008,10 +6008,12 @@ type MockIso18626Handler struct {
 	failSupplyingAgencyMessage  bool
 	failRequestingAgencyMessage bool
 	requestOptions              []handler.RequestOptions
+	lastRequest                 *iso18626.Request
 }
 
 func (h *MockIso18626Handler) HandleRequest(ctx common.ExtendedContext, illMessage *iso18626.ISO18626Message, w http.ResponseWriter, options ...handler.RequestOptions) map[string]any {
 	h.requestOptions = options
+	h.lastRequest = illMessage.Request
 	status := iso18626.TypeMessageStatusOK
 	if illMessage.Request.Header.RequestingAgencyRequestId == "error" {
 		status = iso18626.TypeMessageStatusERROR
