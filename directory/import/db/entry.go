@@ -175,6 +175,14 @@ func (r *PgImportRepo) importEntryAttempt(ctx context.Context, aggregate model.E
 	if err != nil {
 		return model.RepoResult{}, err
 	}
+	// Imports and API writes use the same institution row lock to claim codes.
+	clash, err := domain.PickLocationCodeClash(ctx, queries, entryID, aggregate.Data.Type, parentID, containers)
+	if err != nil {
+		return model.RepoResult{}, fmt.Errorf("check entry %s pick location codes: %w", key, err)
+	}
+	if clash != "" {
+		return model.RepoResult{}, errors.New(clash)
+	}
 	// The row lock keeps existing.Configs current from the policy check through
 	// the update. For a new entry, existing.Configs is nil.
 	if err := r.checkConfigPolicy(aggregate.Data.Type, containers, existing.Configs); err != nil {
