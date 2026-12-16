@@ -2666,7 +2666,8 @@ func (a *PatronRequestActionService) applyPickupLocationAddress(ctx common.Exten
 // the requester, leaves the request unchanged: the email is optional and must
 // not stop the request being sent.
 func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedContext, pr pr_db.PatronRequest, request iso18626.Request) (iso18626.Request, error) {
-	if hasDeliveryEmail(request) {
+	sendToPatron := request.PatronInfo != nil && request.PatronInfo.SendToPatron != nil && *request.PatronInfo.SendToPatron == iso18626.TypeYesNoY
+	if hasDeliveryEmail(request) || (sendToPatron && hasPatronEmail(request)) {
 		return request, nil
 	}
 	requester, err := a.requesterPeer(ctx, pr)
@@ -2677,7 +2678,6 @@ func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedConte
 	if !common.RequesterSourceIsStaff(requester.CustomData) {
 		return request, nil
 	}
-	sendToPatron := request.PatronInfo != nil && request.PatronInfo.SendToPatron != nil && *request.PatronInfo.SendToPatron == iso18626.TypeYesNoY
 	var candidates []dirapi.Entry
 	if pr.RequesterPickupLocationID.Valid && !sendToPatron {
 		candidates, err = a.pickupLocationChain(ctx, pr)
@@ -2701,13 +2701,37 @@ func (a *PatronRequestActionService) applyDeliveryEmail(ctx common.ExtendedConte
 	if err != nil {
 		return request, err
 	}
+	// Rank the email below every existing delivery option (lower sortOrder is
+	// preferred), so enrichment does not change the requested delivery method.
+	var sortOrder int64
+	for _, info := range request.RequestedDeliveryInfo {
+		sortOrder = max(sortOrder, info.SortOrder)
+	}
 	request.RequestedDeliveryInfo = append(request.RequestedDeliveryInfo, iso18626.RequestedDeliveryInfo{
+		SortOrder: sortOrder + 1,
 		Address: &iso18626.Address{ElectronicAddress: &iso18626.ElectronicAddress{
 			ElectronicAddressType: iso18626.TypeSchemeValuePair{Text: string(iso18626.ElectronicAddressTypeEmail)},
 			ElectronicAddressData: address,
 		}},
 	})
 	return request, nil
+}
+
+// hasPatronEmail reports whether the client will copy a patron email into
+// requestedDeliveryInfo for a request sent to the patron. It mirrors
+// populateDeliveryAddress in broker/client, which uses the last electronic
+// address in PatronInfo.Address.
+func hasPatronEmail(request iso18626.Request) bool {
+	if request.PatronInfo == nil {
+		return false
+	}
+	data := ""
+	for _, addr := range request.PatronInfo.Address {
+		if addr.ElectronicAddress != nil {
+			data = addr.ElectronicAddress.ElectronicAddressData
+		}
+	}
+	return data != ""
 }
 
 func hasDeliveryEmail(request iso18626.Request) bool {
