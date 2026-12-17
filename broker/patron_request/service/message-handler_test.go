@@ -1717,11 +1717,8 @@ func TestExtractRequestNotifications(t *testing.T) {
 		},
 		ServiceInfo: &iso18626.ServiceInfo{Note: "save this"},
 		BillingInfo: &iso18626.BillingInfo{MaximumCosts: &iso18626.TypeCosts{
-			CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-			MonetaryValue: utils.XSDDecimal{
-				Base: 123,
-				Exp:  -2,
-			},
+			CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+			MonetaryValue: xsdDecimal(t, "1.23"),
 		}},
 	})
 	assert.NoError(t, err)
@@ -1743,11 +1740,8 @@ func TestExtractRequestNotifications(t *testing.T) {
 	mockPrRepo.savedNotifications = nil
 	err = handler.extractRequestNotifications(appCtx, pr_db.PatronRequest{ID: "error"}, iso18626.Request{
 		BillingInfo: &iso18626.BillingInfo{MaximumCosts: &iso18626.TypeCosts{
-			CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-			MonetaryValue: utils.XSDDecimal{
-				Base: 123,
-				Exp:  -2,
-			},
+			CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+			MonetaryValue: xsdDecimal(t, "1.23"),
 		}},
 	})
 	assert.Equal(t, "db error", err.Error())
@@ -1776,20 +1770,14 @@ func TestExtractSamNotifications(t *testing.T) {
 		MessageInfo: iso18626.MessageInfo{
 			Note: "save this",
 			OfferedCosts: &iso18626.TypeCosts{
-				CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-				MonetaryValue: utils.XSDDecimal{
-					Base: 124,
-					Exp:  -2,
-				},
+				CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+				MonetaryValue: xsdDecimal(t, "1.24"),
 			},
 		},
 		DeliveryInfo: &iso18626.DeliveryInfo{
 			DeliveryCosts: &iso18626.TypeCosts{
-				CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-				MonetaryValue: utils.XSDDecimal{
-					Base: 125,
-					Exp:  -2,
-				},
+				CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+				MonetaryValue: xsdDecimal(t, "1.25"),
 			},
 			LoanCondition: &iso18626.TypeSchemeValuePair{
 				Text: "library use only",
@@ -1818,11 +1806,8 @@ func TestExtractSamNotifications(t *testing.T) {
 	err = handler.extractSamNotifications(appCtx, pr_db.PatronRequest{ID: "error"}, iso18626.SupplyingAgencyMessage{
 		MessageInfo: iso18626.MessageInfo{
 			OfferedCosts: &iso18626.TypeCosts{
-				CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-				MonetaryValue: utils.XSDDecimal{
-					Base: 124,
-					Exp:  -2,
-				},
+				CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+				MonetaryValue: xsdDecimal(t, "1.24"),
 			},
 		},
 	}, "")
@@ -1833,11 +1818,8 @@ func TestExtractSamNotifications(t *testing.T) {
 	err = handler.extractSamNotifications(appCtx, pr_db.PatronRequest{ID: "error"}, iso18626.SupplyingAgencyMessage{
 		DeliveryInfo: &iso18626.DeliveryInfo{
 			DeliveryCosts: &iso18626.TypeCosts{
-				CurrencyCode: iso18626.TypeSchemeValuePair{Text: "EUR"},
-				MonetaryValue: utils.XSDDecimal{
-					Base: 125,
-					Exp:  -2,
-				},
+				CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
+				MonetaryValue: xsdDecimal(t, "1.25"),
 			},
 		},
 	}, "")
@@ -1995,7 +1977,7 @@ func TestExtractNotifications_OneMessageOneNotification_NoSyntheticNotes(t *test
 			MessageInfo: iso18626.MessageInfo{
 				OfferedCosts: &iso18626.TypeCosts{
 					CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
-					MonetaryValue: utils.XSDDecimal{Base: 500, Exp: -2},
+					MonetaryValue: xsdDecimal(t, "5.00"),
 				},
 			},
 		}, "")
@@ -2008,6 +1990,28 @@ func TestExtractNotifications_OneMessageOneNotification_NoSyntheticNotes(t *test
 			c, err := n.Cost.Float64Value()
 			assert.NoError(t, err)
 			assert.Equal(t, 5.0, c.Float64)
+		}
+	})
+
+	t.Run("SAM cost keeps its value", func(t *testing.T) {
+		for text, want := range map[string]float64{"12.5": 12.5, "0.99": 0.99, "7": 7} {
+			mockPrRepo := new(MockPrRepo)
+			handler := CreatePatronRequestMessageHandler(mockPrRepo, *new(events.EventRepo), *new(ill_db.IllRepo), new(MockEventBus))
+			err := handler.extractSamNotifications(appCtx, pr_db.PatronRequest{ID: "1"}, iso18626.SupplyingAgencyMessage{
+				Header: makeHeader(),
+				MessageInfo: iso18626.MessageInfo{
+					OfferedCosts: &iso18626.TypeCosts{
+						CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "USD"},
+						MonetaryValue: xsdDecimal(t, text),
+					},
+				},
+			}, "")
+			assert.NoError(t, err)
+			if assert.Len(t, mockPrRepo.savedNotifications, 1) {
+				c, err := mockPrRepo.savedNotifications[0].Cost.Float64Value()
+				assert.NoError(t, err)
+				assert.Equal(t, want, c.Float64, text)
+			}
 		}
 	})
 
@@ -2064,7 +2068,7 @@ func TestExtractNotifications_OneMessageOneNotification_NoSyntheticNotes(t *test
 			DeliveryInfo: &iso18626.DeliveryInfo{
 				DeliveryCosts: &iso18626.TypeCosts{
 					CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "DKK"},
-					MonetaryValue: utils.XSDDecimal{Base: 2500, Exp: -2},
+					MonetaryValue: xsdDecimal(t, "25.00"),
 				},
 			},
 		}, "")
@@ -2087,7 +2091,7 @@ func TestExtractNotifications_OneMessageOneNotification_NoSyntheticNotes(t *test
 			BillingInfo: &iso18626.BillingInfo{
 				MaximumCosts: &iso18626.TypeCosts{
 					CurrencyCode:  iso18626.TypeSchemeValuePair{Text: "EUR"},
-					MonetaryValue: utils.XSDDecimal{Base: 123, Exp: -2},
+					MonetaryValue: xsdDecimal(t, "1.23"),
 				},
 			},
 		})
@@ -2401,4 +2405,12 @@ func TestExtractNotificationsSameCodeFromTwoPeers(t *testing.T) {
 	require.Len(t, repo.savedNotifications, 2)
 	assert.Equal(t, "Patron moved away", repo.savedNotifications[0].CodeDescription.String)
 	assert.Equal(t, "Ordered elsewhere", repo.savedNotifications[1].CodeDescription.String)
+}
+
+// xsdDecimal parses a cost as an incoming ISO 18626 message would carry it.
+func xsdDecimal(t *testing.T, text string) utils.XSDDecimal {
+	t.Helper()
+	var d utils.XSDDecimal
+	assert.NoError(t, d.UnmarshalText([]byte(text)))
+	return d
 }
