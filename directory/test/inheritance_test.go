@@ -315,8 +315,10 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 		return getEntryJSON(t, branchPath, headers)["lmsConfig"].(map[string]any)["fromAgencyAuthentication"]
 	}
 	require.Equal(t, "secret", credential(ownerHeaders), "the owner sees a credential inherited within its tenant")
-	require.Equal(t, "", credential(publicHeaders), "other callers see the existing redaction")
-	require.Equal(t, "", credential(map[string]string{"X-Okapi-Tenant": "OTHER", "X-Okapi-Permissions": `["directory.institution.all"]`}))
+	require.Equal(t, "***", credential(publicHeaders), "other callers see that a credential is set, but not what it is")
+	require.Equal(t, "***", credential(map[string]string{"X-Okapi-Tenant": "OTHER", "X-Okapi-Permissions": `["directory.institution.all"]`}))
+	storeConfig(t, tree.institution, "lmsConfig", `{"address":"https://ncip.example","fromAgency":"INST"}`)
+	require.NotContains(t, getEntryJSON(t, branchPath, publicHeaders)["lmsConfig"], "fromAgencyAuthentication", "an unset credential is not masked")
 
 	other := uuid.New()
 	sqlExec(t, `INSERT INTO entries (id, name, type, parent, tenant) VALUES ($1, 'Other institution', 'Institution', $2, 'OTHER')`, other, fixtureConsortium)
