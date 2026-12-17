@@ -1727,6 +1727,10 @@ components:
             - $ref: '#/components/schemas/LoadBalancingPolicy'
             - type: "null"
           description: Consortium lender scoring policy. Omitted or null defaults to proportional.
+        requesterSource:
+          anyOf:
+            - $ref: '#/components/schemas/RequesterSource'
+            - type: "null"
 
     ImportCatalogConfig:
       type: object
@@ -2213,6 +2217,11 @@ components:
       enum: [deficit, proportional]
       x-enum-varnames: [LoadBalancingPolicyDeficit, LoadBalancingPolicyProportional]
       description: Algorithm for lender scoring. Deficit prioritizes the largest lending shortfall; proportional prioritizes the lowest actual-to-desired lending ratio.
+    RequesterSource:
+      type: string
+      enum: [Patron, Staff]
+      x-enum-varnames: [RequesterSourcePatron, RequesterSourceStaff]
+      description: Source of the requester on new requests. Patron means a library user; Staff means the logged-in staff member.
     IllConfigCodeDescription:
       type: object
       description: A configured ILL code and its default description.
@@ -2378,6 +2387,10 @@ components:
           format: int32
           description: The number of hours to check for duplicate requests. If a request is submitted within this window, it will be considered a duplicate.
           minimum: 0
+        requesterSource:
+          description: Who the request form treats as the requester. Patron requests are made for a library user; Staff requests are made by the logged-in staff member, and the broker fills in the delivery email from the Directory. Omitted defaults to Patron.
+          allOf:
+            - $ref: '#/components/schemas/RequesterSource'
     IllConfigPatch:
       type: object
       additionalProperties: false
@@ -2456,6 +2469,10 @@ components:
           type: [integer, "null"]
           format: int32
           minimum: 0
+        requesterSource:
+          anyOf:
+            - $ref: '#/components/schemas/RequesterSource'
+            - type: "null"
     EntryVendor:
       type: string
       description: ISO18626 vendor type
