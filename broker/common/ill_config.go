@@ -38,3 +38,10 @@ func IllConfigCodeDescription(entry dirapi.Entry, code string, field func(dirapi
 	}
 	return ""
 }
+
+// RequesterSourceIsStaff reports whether the entry's illConfig.requesterSource
+// is Staff. An unset value means Patron.
+func RequesterSourceIsStaff(entry dirapi.Entry) bool {
+	return entry.IllConfig != nil && entry.IllConfig.RequesterSource != nil &&
+		*entry.IllConfig.RequesterSource == dirapi.RequesterSourceStaff
+}

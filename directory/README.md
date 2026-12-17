@@ -214,6 +214,12 @@ For example, updating a network with `"entries":[]` removes all its memberships.
 Validation still applies under every policy, and a failed record leaves that
 record's existing data unchanged.
 
+With `conflictPolicy=update`, omitting `lmsConfig.pickLocationCodes` clears the
+entry's [pick location codes](#pick-location-codes), including codes entered
+through the API. The import processes records in order. To transfer a code,
+remove it from its current owner before assigning it to the new owner. To swap
+codes, release both codes before assigning either to its new owner.
+
 ### Response and limits
 
 A completed stream returns HTTP 200 even if some records failed or were skipped.
@@ -362,6 +368,18 @@ escaping rules apply; no CQL relation modifier is required. Other indexes and
 result ordering retain their existing behavior. This does not add full-text
 search or accent normalization.
 
+The `pickLocationCode` index searches an entry's own codes. Matching is
+case-sensitive. Use `==` for a whole code or `=` to allow the wildcards `*` and
+`?`. For a literal match, escape each `*`, `?`, `^`, `"` and `\` with a
+backslash. Sorting by this index is unsupported.
+
+This query finds the institution or branch that supplies items from `STACKS`
+within `ISIL:EXAMPLE-LIB`.
+
+```text
+(symbol="ISIL:EXAMPLE-LIB" or parentSymbol="ISIL:EXAMPLE-LIB") and pickLocationCode=="STACKS"
+```
+
 ### Permissions and Roles
 
 Rather than rely on Okapi 'required' permissions that block requests at the API path level, Directory uses role-based authorization to decide which operations a request may perform. Directory trusts the `X-Okapi-Permissions` and `X-Okapi-Tenant` headers and does not authenticate callers itself. A trusted gateway must authenticate callers and ensure these headers reflect their granted permissions and tenant, rather than accepting caller-supplied values. Direct access to Directory must be restricted to trusted clients.
@@ -406,7 +424,7 @@ annotations at startup and stops if they are invalid.
 |---|---|---|
 | `catalogConfig` | Institution | Consortium, Institution |
 | `lmsConfig` | Institution | Institution |
-| `lmsConfig.requesterPickupLocation`, `supplierPickupLocation` | never | Institution, Branch |
+| `lmsConfig.requesterPickupLocation`, `supplierPickupLocation`, `pickLocationCodes` | never | Institution, Branch |
 | `illConfig` | Consortium | Consortium, Institution |
 | `illConfig.iso18626Url`, `iso18626Vendor` | Institution | Consortium, Institution |
 | `illConfig.requestIdPrefix` | Institution | Consortium, Institution |
@@ -502,6 +520,23 @@ The broker accepts the requesting institution's UUID or a descendant's UUID. An 
 
 Filter Directory entries with CQL `isPickupLocation=true` or `isPickupLocation=false`. Missing flags (including entries without ILL configuration) match `false`. The former `requesterPickupLocation` CQL filter is no longer supported.
 
+### Pick location codes
+
+On each institution or branch, set `lmsConfig.pickLocationCodes` to the ILS
+location codes for items it supplies, such as `["MAIN", "STACKS"]`. The list is
+local to the entry. Use `lmsConfig.supplierPickupLocation` for the single
+pickup code sent in NCIP messages.
+
+Directory trims surrounding whitespace and matches codes case-sensitively.
+Each code can belong to one entry within an institution. Other institutions may
+reuse it. If a POST or PATCH claims a code that another entry already holds,
+Directory returns HTTP 400 and names the code and its owner. The same check
+applies when a branch moves to a new institution or gets its first parent.
+
+In a PATCH, omit `pickLocationCodes` to keep the current list. An array replaces
+the list, and either `[]` or `null` clears all codes. To look up a code's owner,
+see [Directory entry searches](#directory-entry-searches).
+
 ### Request ID prefix
 
 `illConfig.requestIdPrefix` is the optional prefix for request IDs the broker
@@ -515,6 +550,19 @@ inherited. Create, read, PATCH, and NDJSON import support this field. PATCH
 omission preserves the value and `null` removes the local value, so a branch
 inherits again. An empty string stores "use the symbol" and blocks inheritance.
 A change reaches the broker when its cached peer data is next refreshed.
+
+### Requester source
+
+`illConfig.requesterSource` is `Patron` or `Staff`; unset means `Patron`. In
+`Staff` mode the request form treats the logged-in staff member as the requester,
+so a requesting user is optional, and the broker adds a delivery email to
+outgoing requests that carry none. The broker takes the first nonblank `email`
+from the selected pickup location, then its parent entries up to the requesting
+institution, then the requesting institution itself. Staff mode is intended for
+requesters with NCIP patron lookup disabled. The field inherits like the rest of
+`illConfig`: institutions inherit the consortium value and branches their
+institution's. Create, read, PATCH, and NDJSON import support it; PATCH `null`
+removes the local value.
 
 ### ILL configuration lists and reference defaults
 
