@@ -5,6 +5,5 @@
   "illConfig":{"lendersOfLastResort":[{"authority":"TEST","symbol":"ANCONS"}]},
   "symbols": [
     {"authority":"TEST","symbol":"INST"}
-  ],
-  "endpoints": null
+  ]
 }

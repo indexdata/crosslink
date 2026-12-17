@@ -24,11 +24,6 @@ func TestEntryListsAreReplacedAndReadInContentOrder(t *testing.T) {
 		`{"authority":"ISIL","symbol":"ZED"}`,
 		`{"authority":"TEST","symbol":"ALPHA"}`,
 	}
-	endpoints := []string{
-		`{"name":"Second","type":"ISO18626","address":"https://b.example.test"}`,
-		`{"name":"First","type":"ISO18626","address":"https://a.example.test"}`,
-		`{"name":"Other","type":"HTTP","address":"https://c.example.test"}`,
-	}
 	addresses := []string{
 		`{"type":"Shipping","addressComponents":[{"seq":0,"type":"Thoroughfare","value":"2 Second Street"}]}`,
 		`{"type":"Shipping","addressComponents":[{"seq":0,"type":"Thoroughfare","value":"1 First Street"}]}`,
@@ -42,7 +37,7 @@ func TestEntryListsAreReplacedAndReadInContentOrder(t *testing.T) {
 		return "[" + strings.Join(picked, ",") + "]"
 	}
 	patch := func(order ...int) map[string]json.RawMessage {
-		body := `{"symbols":` + list(symbols, order...) + `,"endpoints":` + list(endpoints, order...) +
+		body := `{"symbols":` + list(symbols, order...) +
 			`,"addresses":` + list(addresses, order...) + `}`
 		response, data := jsonReq(t, http.MethodPatch, path, body, standardHeaders)
 		require.Equal(t, http.StatusNoContent, response.StatusCode, data)
@@ -55,7 +50,6 @@ func TestEntryListsAreReplacedAndReadInContentOrder(t *testing.T) {
 
 	entry := patch(0, 1, 2)
 	require.JSONEq(t, list(symbols, 1, 2, 0), string(entry["symbols"]))
-	require.JSONEq(t, list(endpoints, 2, 1, 0), string(entry["endpoints"]))
 	require.JSONEq(t, list(addresses, 2, 1, 0), string(entry["addresses"]))
 
 	reordered := patch(2, 1, 0)

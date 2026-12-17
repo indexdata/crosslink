@@ -18,13 +18,6 @@
           "symbol": "ANINSTTOO"
         }
       ],
-      "endpoints": [
-        {
-          "name": "Primary",
-          "type": "ISO18626",
-          "address": "https://whatever.host.tld/path"
-        }
-      ],
       "lmsConfig": {
         "address":"https://also.not.real",
         "fromAgency":"rivendell",

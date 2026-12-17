@@ -92,7 +92,9 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 
 		INSERT INTO status (st_id, st_code) VALUES
 			('picking', 'RES_AWAIT_PICKING'), ('pull-slip', 'RES_NEW_AWAIT_PULL_SLIP'),
-			('error', 'RES_ERROR'), ('received', 'REQ_BORROWING_LIBRARY_RECEIVED');
+			('error', 'RES_ERROR'), ('received', 'REQ_BORROWING_LIBRARY_RECEIVED'),
+			('lending-shipped', 'RES_ITEM_SHIPPED'), ('lending-received', 'RES_ITEM_RETURNED'),
+			('lending-overdue', 'RES_OVERDUE');
 		INSERT INTO state_model VALUES ('responder', 'Responder');
 		INSERT INTO state_model_status SELECT 'responder', st_id, false FROM status;
 		INSERT INTO refdata_value VALUES
@@ -104,13 +106,14 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 	require.NoError(t, err)
 
 	type exportedItem struct {
-		ID               string `json:"id"`
-		Barcode          string `json:"barcode"`
-		CallNumber       string `json:"callNumber"`
-		Location         string `json:"location"`
-		ShelvingLocation string `json:"shelvingLocation"`
-		LMSRequestID     string `json:"lmsRequestId"`
-		ItemID           string `json:"itemId"`
+		ID               string  `json:"id"`
+		Barcode          string  `json:"barcode"`
+		Title            *string `json:"title"`
+		CallNumber       string  `json:"callNumber"`
+		Location         string  `json:"location"`
+		ShelvingLocation string  `json:"shelvingLocation"`
+		LMSRequestID     string  `json:"lmsRequestId"`
+		ItemID           string  `json:"itemId"`
 	}
 	type itemExport struct {
 		State string
@@ -123,11 +126,11 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 		wantItems            []exportedItem
 	}{
 		{"selected barcode", "picking", "loan", new("123456"), "SEARCHING",
-			[]exportedItem{{ID: "selected barcode:selected-item", Barcode: "123456", Location: "RUM_RIVER", ShelvingLocation: "NF", LMSRequestID: "hold"}}},
+			[]exportedItem{{ID: "selected barcode:selected-item", Barcode: "123456", Title: new("Selected item title"), Location: "RUM_RIVER", ShelvingLocation: "NF", LMSRequestID: "hold"}}},
 		{"multiple volumes", "picking", "loan", new("first"), "SEARCHING",
 			[]exportedItem{
-				{ID: "volume-1", Barcode: "first", Location: "Northtown", ShelvingLocation: "Audiovisual", LMSRequestID: "hold"},
-				{ID: "volume-2", Barcode: "second", Location: "Northtown", ShelvingLocation: "Audiovisual"},
+				{ID: "volume-1", Barcode: "first", Title: new("First volume title"), Location: "Northtown", ShelvingLocation: "Audiovisual", LMSRequestID: "hold"},
+				{ID: "volume-2", Barcode: "second", Title: new("Multi-volume request title"), Location: "Northtown", ShelvingLocation: "Audiovisual"},
 			}},
 		{"volume without selected barcode", "picking", "loan", nil, "SEARCHING",
 			[]exportedItem{{ID: "volume-3", Barcode: "third", LMSRequestID: "hold"}}},
@@ -142,7 +145,17 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 		{"audit with a cancelled barcode", "picking", "loan", nil, "ITEM_PENDING", nil},
 		{"copy or loan", "picking", "copy-or-loan", nil, "SEARCHING", nil},
 		{"copy", "picking", "copy", nil, "WILL_SUPPLY", nil},
-		{"awaiting pull slip", "pull-slip", "loan", nil, "WILL_SUPPLY", nil},
+		{"awaiting pull slip", "pull-slip", "loan", nil, "WILL_SUPPLY",
+			[]exportedItem{{ID: "awaiting pull slip:selected-item", Barcode: "audit-barcode", Title: new("Pull slip title"), CallNumber: "746.14 KES", LMSRequestID: "hold"}}},
+		{"awaiting pull slip without audit", "pull-slip", "loan", nil, "WILL_SUPPLY", nil},
+		{"shipped volume with barcode name", "lending-shipped", "loan", nil, "SHIPPED",
+			[]exportedItem{{ID: "volume-10", Barcode: "32085034499783", Title: new("Shipped request title"), CallNumber: "DVD FAT"}}},
+		{"received volume without title", "lending-received", "loan", nil, "RECEIVED",
+			[]exportedItem{{ID: "volume-11", Barcode: "received-barcode"}}},
+		{"overdue volume with two barcode titles", "lending-overdue", "loan", nil, "OVERDUE",
+			[]exportedItem{{ID: "volume-12", Barcode: "overdue-barcode"}}},
+		{"selected barcode with duplicate title", "lending-shipped", "loan", new("selected-barcode"), "SHIPPED",
+			[]exportedItem{{ID: "selected barcode with duplicate title:selected-item", Barcode: "selected-barcode", LMSRequestID: "hold"}}},
 		{"errored loan with a volume", "error", "loan", nil, "ITEM_PENDING",
 			[]exportedItem{{ID: "volume-7", Barcode: "seventh"}}},
 		{"borrowed volume", "received", "loan", nil, "RECEIVED",
@@ -172,9 +185,25 @@ func testExportItemsAndPickingState(t *testing.T, settingValue, settingDefault s
 		('volume-6', 'selected barcode', '  ', NULL),
 		('volume-7', 'errored loan with a volume', 'seventh', NULL),
 			('volume-8', 'borrowed volume', 'supplier-barcode', NULL),
-			('volume-9', 'audit with a cancelled barcode', '32085000000009', 'cancelled');
+		('volume-9', 'audit with a cancelled barcode', '32085000000009', 'cancelled'),
+		('volume-10', 'shipped volume with barcode name', '32085034499783', NULL),
+		('volume-11', 'received volume without title', 'received-barcode', NULL),
+		('volume-12', 'overdue volume with two barcode titles', 'overdue-barcode', NULL);
+		UPDATE request_volume SET rv_name = 'First volume title' WHERE rv_id = 'volume-1';
+		UPDATE request_volume SET rv_name = '   ' WHERE rv_id = 'volume-2';
+		UPDATE request_volume SET rv_name = ' 32085034499783 ', rv_call_number = 'DVD FAT' WHERE rv_id = 'volume-10';
+		UPDATE request_volume SET rv_name = rv_item_id WHERE rv_id IN ('volume-11', 'volume-12');
+		UPDATE patron_request SET pr_title = title FROM (VALUES
+			('multiple volumes', 'Multi-volume request title'),
+			('selected barcode', 'Selected item title'),
+			('awaiting pull slip', 'Pull slip title'),
+			('shipped volume with barcode name', 'Shipped request title'),
+			('overdue volume with two barcode titles', 'overdue-barcode'),
+			('selected barcode with duplicate title', 'selected-barcode')
+		) AS titles(request_id, title) WHERE pr_id = request_id;
 		UPDATE request_volume SET rv_temporary_item_barcode = 'temporary' WHERE rv_id = 'volume-8';
 		UPDATE patron_request SET pr_local_call_number = 'CD781.66' WHERE pr_id = 'barcode from current hold';
+		UPDATE patron_request SET pr_local_call_number = '746.14 KES' WHERE pr_id = 'awaiting pull slip';
 
 		INSERT INTO protocol_audit (pa_id, pa_patron_request, pa_protocol_type, pa_date_created, pa_response_body)
 		SELECT audit_id, request_id, 'NCIP', occurred_at::timestamp, format(

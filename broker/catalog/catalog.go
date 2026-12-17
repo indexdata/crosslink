@@ -48,7 +48,8 @@ type LookupParams struct {
 	Issn        string
 	Title       string
 	ServiceType string
-	// Year carries publicationDate unchanged; configured year queries require YYYY.
+	// Year is the four-digit publication year (YYYY) or empty. Configured year
+	// queries skip the year clause when no year can be extracted.
 	Year string
 }
 

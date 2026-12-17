@@ -55,9 +55,8 @@ func TestImportOrderedAggregates(t *testing.T) {
 	require.Equal(t, institutionID, branchParent)
 
 	for query, expected := range map[string]int{
-		`SELECT count(*) FROM service_endpoints WHERE entry=$1`: 1,
-		`SELECT count(*) FROM addresses WHERE entry=$1`:         1,
-		`SELECT count(*) FROM closures WHERE entry=$1`:          1,
+		`SELECT count(*) FROM addresses WHERE entry=$1`: 1,
+		`SELECT count(*) FROM closures WHERE entry=$1`:  1,
 	} {
 		var count int
 		require.NoError(t, dbpool.QueryRow(context.Background(), query, consortiumID).Scan(&count))
@@ -167,13 +166,12 @@ func entryImportRecord(key map[string]any, name string, parent map[string]any, e
 	}
 	data := map[string]any{
 		"name": name, "type": entryType, "parent": parentID, "description": nil, "organizationId": nil,
-		"contactName": nil, "email": nil, "fromEmail": nil, "tenant": nil, "vendor": nil, "phoneNumber": nil,
+		"contactName": nil, "email": nil, "fromEmail": nil, "tenant": nil, "phoneNumber": nil,
 		"lmsLocationCode": nil, "hrid": nil, "timeZone": nil, "symbols": []any{key},
-		"endpoints": []any{}, "addresses": []any{}, "closures": []any{}, "lmsConfig": nil,
+		"addresses": []any{}, "closures": []any{}, "lmsConfig": nil,
 		"catalogConfig": nil, "illConfig": nil, "holdingsPolicy": nil,
 	}
 	if entryType == "Consortium" {
-		data["endpoints"] = []any{map[string]any{"name": "ISO", "type": "ISO18626", "address": "https://example.test/ill"}}
 		data["addresses"] = []any{map[string]any{"type": "Default", "addressComponents": []any{map[string]any{"seq": 1, "type": "Locality", "value": "Riga"}}}}
 		data["closures"] = []any{map[string]any{"startDate": "2026-12-24", "endDate": "2026-12-26", "reason": "Holiday"}}
 	}

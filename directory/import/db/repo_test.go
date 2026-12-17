@@ -146,7 +146,7 @@ func TestImportEntryCreatesCompleteAggregateWithGeneratedIDs(t *testing.T) {
 	entryID := aggregate.Key
 	require.NotEqual(t, uuid.Nil, entryID)
 	for table, expected := range map[string]int{
-		"symbols": 1, "service_endpoints": 1, "addresses": 1, "address_components": 1, "closures": 1,
+		"symbols": 1, "addresses": 1, "address_components": 1, "closures": 1,
 		"lmsConfig": 1, "catalogConfig": 1, "illConfig": 1, "holdingsPolicy": 1,
 	} {
 		assertOwnedCount(t, table, entryID, expected)
@@ -183,8 +183,6 @@ func TestImportEntryConflictPoliciesAndUpdateFullSynchronization(t *testing.T) {
 	_, err := repo.ImportEntry(context.Background(), aggregate, model.ConflictPolicyFail)
 	require.NoError(t, err)
 	entryID := aggregate.Key
-	var originalEndpointID uuid.UUID
-	require.NoError(t, testPool.QueryRow(context.Background(), `SELECT id FROM service_endpoints WHERE entry=$1`, entryID).Scan(&originalEndpointID))
 
 	_, err = repo.ImportEntry(context.Background(), aggregate, model.ConflictPolicyFail)
 	require.ErrorContains(t, err, "already exists")
@@ -193,7 +191,6 @@ func TestImportEntryConflictPoliciesAndUpdateFullSynchronization(t *testing.T) {
 	require.Equal(t, model.OutcomeSkipped, skipped.Outcome)
 
 	aggregate.Data.Name = "Updated Consortium"
-	aggregate.Data.Endpoints = []model.ServiceEndpoint{}
 	aggregate.Data.LMSConfig = nil
 	aggregate.Data.CatalogConfig = nil
 	aggregate.Data.ILLConfig = nil
@@ -202,7 +199,6 @@ func TestImportEntryConflictPoliciesAndUpdateFullSynchronization(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.OutcomeImported, updated.Outcome)
 	require.Equal(t, entryID, aggregate.Key)
-	assertOwnedCount(t, "service_endpoints", entryID, 0)
 	assertOwnedCount(t, "lmsConfig", entryID, 0)
 	assertOwnedCount(t, "catalogConfig", entryID, 0)
 	assertOwnedCount(t, "illConfig", entryID, 0)
@@ -210,13 +206,6 @@ func TestImportEntryConflictPoliciesAndUpdateFullSynchronization(t *testing.T) {
 	var name string
 	require.NoError(t, testPool.QueryRow(context.Background(), `SELECT name FROM entries WHERE id=$1`, entryID).Scan(&name))
 	require.Equal(t, "Updated Consortium", name)
-
-	aggregate.Data.Endpoints = []model.ServiceEndpoint{{Name: "Replacement", Type: "ISO18626", Address: "https://replacement.test"}}
-	_, err = repo.ImportEntry(context.Background(), aggregate, model.ConflictPolicyUpdate)
-	require.NoError(t, err)
-	var replacementEndpointID uuid.UUID
-	require.NoError(t, testPool.QueryRow(context.Background(), `SELECT id FROM service_endpoints WHERE entry=$1`, entryID).Scan(&replacementEndpointID))
-	require.NotEqual(t, originalEndpointID, replacementEndpointID)
 }
 
 func TestImportEntryUpdateReplacesLMSPatronProfiles(t *testing.T) {
@@ -1386,7 +1375,6 @@ func lmsPatronProfiles(t *testing.T, entryID uuid.UUID) string {
 
 func completeEntryAggregate(symbol string) model.EntryAggregate {
 	aggregate := minimalEntryAggregate(symbol, "Consortium")
-	aggregate.Data.Endpoints = []model.ServiceEndpoint{{Name: "ISO", Type: "ISO18626", Address: "https://example.test/ill"}}
 	aggregate.Data.Addresses = []model.Address{{Type: "Default", Components: []model.AddressComponent{{Seq: 1, Type: "Locality", Value: "Riga"}}}}
 	aggregate.Data.Closures = []model.Closure{{StartDate: "2026-12-24", EndDate: "2026-12-26", Reason: "Holiday"}}
 	aggregate.Data.LMSConfig = json.RawMessage(`{"address":"https://example.test/ncip","fromAgency":"FROM","fromAgencyAuthentication":"credential-value"}`)
@@ -1425,7 +1413,7 @@ func minimalEntryAggregate(symbol, entryType string) model.EntryAggregate {
 	return model.EntryAggregate{
 		Key: key,
 		Data: model.EntryData{
-			Name: "Entry " + symbol, Type: entryType, Symbols: []model.SymbolRef{{Authority: "ISIL", Symbol: symbol}}, Endpoints: []model.ServiceEndpoint{},
+			Name: "Entry " + symbol, Type: entryType, Symbols: []model.SymbolRef{{Authority: "ISIL", Symbol: symbol}},
 			Addresses: []model.Address{}, Closures: []model.Closure{},
 		},
 	}

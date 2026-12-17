@@ -1523,6 +1523,12 @@ components:
         callNumber:
           type: string
           description: Item call number
+        location:
+          type: string
+          description: Item location
+        shelvingLocation:
+          type: string
+          description: Item shelving location
         itemId:
           type: string
           description: Item item id

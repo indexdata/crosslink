@@ -122,7 +122,7 @@ func (b *SseBroker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.clients[receiver] = map[chan string]bool{clientChannel: true}
 	}
 	b.mu.Unlock()
-	b.ctx.Logger().Debug(fmt.Sprintf("new client registered: %s", receiver))
+	b.ctx.Logger().Debug("SSE client registered", "receiver", receiver)
 
 	defer func() {
 		b.mu.Lock()

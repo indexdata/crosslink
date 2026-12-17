@@ -1404,6 +1404,55 @@ func TestGetStateModelCapabilities(t *testing.T) {
 	}
 }
 
+func TestLendingItemLocations(t *testing.T) {
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	supplierSymbol := "ISIL:SUP-" + uuid.NewString()
+	prID := uuid.NewString()
+	createdAt := pgtype.Timestamp{Time: time.Now(), Valid: true}
+	_, err := prRepo.CreatePatronRequest(ctx, pr_db.CreatePatronRequestParams{
+		ID:             prID,
+		CreatedAt:      createdAt,
+		Side:           prservice.SideLending,
+		SupplierSymbol: pgtype.Text{String: supplierSymbol, Valid: true},
+		State:          prservice.LenderStateWillSupply,
+		Language:       "english",
+		Items:          []pr_db.PrItem{},
+	})
+	require.NoError(t, err)
+	itemID := uuid.NewString()
+	location, shelvingLocation := "NORTHTOWN", "AV"
+	_, err = prRepo.SaveItem(ctx, pr_db.SaveItemParams{
+		ID:               itemID,
+		PrID:             prID,
+		Barcode:          "32085030036027",
+		CreatedAt:        createdAt,
+		Location:         pgtype.Text{String: location, Valid: true},
+		ShelvingLocation: pgtype.Text{String: shelvingLocation, Valid: true},
+	})
+	require.NoError(t, err)
+
+	query := "?side=lending&symbol=" + url.QueryEscape(supplierSymbol)
+	prPath := basePath + "/" + prID
+	var requests proapi.PatronRequests
+	require.NoError(t, json.Unmarshal(httpRequest(t, "GET", basePath+query, nil, 200), &requests))
+	require.Len(t, requests.Items, 1)
+	require.Equal(t, prID, requests.Items[0].Id)
+	require.NotNil(t, requests.Items[0].Items)
+	var request proapi.PatronRequest
+	require.NoError(t, json.Unmarshal(httpRequest(t, "GET", prPath+query, nil, 200), &request))
+	require.NotNil(t, request.Items)
+	var items proapi.PrItems
+	require.NoError(t, json.Unmarshal(httpRequest(t, "GET", prPath+"/items"+query, nil, 200), &items))
+
+	for _, response := range [][]proapi.PrItem{*requests.Items[0].Items, *request.Items, items.Items} {
+		require.Len(t, response, 1)
+		item := response[0]
+		assert.Equal(t, itemID, item.Id)
+		assert.Equal(t, &location, item.Location)
+		assert.Equal(t, &shelvingLocation, item.ShelvingLocation)
+	}
+}
+
 func TestServerChoice(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	prId := uuid.NewString()

@@ -1652,27 +1652,31 @@ func buildDbPatronRequest(
 
 func toApiItem(item pr_db.Item) proapi.PrItem {
 	return proapi.PrItem{
-		LmsStatus:  apiLmsStatus(item.LmsStatus),
-		LmsDueDate: toLoanDate(item.LmsDueDate),
-		Id:         item.ID,
-		Barcode:    item.Barcode,
-		CallNumber: toString(item.CallNumber),
-		ItemId:     toString(item.ItemID),
-		Title:      toString(item.Title),
-		CreatedAt:  item.CreatedAt.Time,
+		LmsStatus:        apiLmsStatus(item.LmsStatus),
+		LmsDueDate:       toLoanDate(item.LmsDueDate),
+		Id:               item.ID,
+		Barcode:          item.Barcode,
+		CallNumber:       toString(item.CallNumber),
+		Location:         toString(item.Location),
+		ShelvingLocation: toString(item.ShelvingLocation),
+		ItemId:           toString(item.ItemID),
+		Title:            toString(item.Title),
+		CreatedAt:        item.CreatedAt.Time,
 	}
 }
 
 func toApiPrItem(item pr_db.PrItem) proapi.PrItem {
 	return proapi.PrItem{
-		LmsStatus:  apiLmsStatus(item.LmsStatus),
-		LmsDueDate: item.LmsDueDate,
-		Id:         item.ID,
-		Barcode:    item.Barcode,
-		CallNumber: item.CallNumber,
-		ItemId:     item.ItemID,
-		Title:      item.Title,
-		CreatedAt:  time.Time(item.CreatedAt),
+		LmsStatus:        apiLmsStatus(item.LmsStatus),
+		LmsDueDate:       item.LmsDueDate,
+		Id:               item.ID,
+		Barcode:          item.Barcode,
+		CallNumber:       item.CallNumber,
+		Location:         item.Location,
+		ShelvingLocation: item.ShelvingLocation,
+		ItemId:           item.ItemID,
+		Title:            item.Title,
+		CreatedAt:        time.Time(item.CreatedAt),
 	}
 }
 

@@ -18,7 +18,8 @@ const (
 
 // Normalize prepares a container for storage. It preserves a null container,
 // removes null object fields at any depth, and rewrites numbers such as 10.0
-// and 1e1 as 10. In illConfig it uppercases lender authorities and symbols.
+// and 1e1 as 10. It uppercases lender authorities and symbols in illConfig
+// and trims whitespace from pick location codes in lmsConfig.
 //
 // Fields that mean unset are omitted so they can inherit a value. These are
 // empty queryConfig, metadataFormat, and metadataFormat.marc21 objects in
@@ -52,6 +53,12 @@ func Normalize(name string, value json.RawMessage) (json.RawMessage, error) {
 				delete(object, field)
 			}
 		}
+		codes, _ := object["pickLocationCodes"].([]any)
+		for i, code := range codes {
+			if code, ok := code.(string); ok {
+				codes[i] = strings.TrimSpace(code)
+			}
+		}
 	case IllConfig:
 		lenders, _ := object["lendersOfLastResort"].([]any)
 		for _, lender := range lenders {
@@ -67,18 +74,24 @@ func Normalize(name string, value json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(object)
 }
 
-// Check validates cross-field rules on a complete configuration container.
-// Only catalogConfig defines such rules. Validation errors can be returned
-// to the client.
+// Check validates a complete container after Normalize or Merge.
+// Callers can return validation errors to the client.
 func Check(name string, value json.RawMessage) error {
 	decoded, err := decode(value)
 	if err != nil {
 		return fmt.Errorf("decode %s: %w", name, err)
 	}
 	object, _ := decoded.(map[string]any)
-	if name != CatalogConfig || object == nil {
-		return nil
+	switch name {
+	case CatalogConfig:
+		return checkCatalogConfig(object)
+	case LmsConfig:
+		return checkPickLocationCodes(object)
 	}
+	return nil
+}
+
+func checkCatalogConfig(object map[string]any) error {
 	sru, hasSru := object["sru"].(map[string]any)
 	zoom, hasZoom := object["zoom"].(map[string]any)
 	if hasSru && hasZoom {
@@ -106,6 +119,40 @@ func Check(name string, value json.RawMessage) error {
 		return errors.New("catalogConfig.holdingsFormat must set at most one of marc, opac, reservoir, or marc21plus1")
 	}
 	return nil
+}
+
+// Trimming can leave a code empty or make two previously distinct codes equal.
+func checkPickLocationCodes(object map[string]any) error {
+	codes, _ := object["pickLocationCodes"].([]any)
+	seen := make(map[string]struct{}, len(codes))
+	for _, value := range codes {
+		code, ok := value.(string)
+		if !ok {
+			return errors.New("lmsConfig.pickLocationCodes must contain only strings")
+		}
+		if code == "" {
+			return errors.New("lmsConfig.pickLocationCodes must not contain an empty code")
+		}
+		if _, exists := seen[code]; exists {
+			return fmt.Errorf("lmsConfig.pickLocationCodes lists code %q more than once", code)
+		}
+		seen[code] = struct{}{}
+	}
+	return nil
+}
+
+// PickLocationCodes reads the entry's local codes. A nil lmsConfig returns a nil list.
+func PickLocationCodes(lmsConfig json.RawMessage) ([]string, error) {
+	if len(lmsConfig) == 0 {
+		return nil, nil
+	}
+	var config struct {
+		PickLocationCodes []string `json:"pickLocationCodes"`
+	}
+	if err := json.Unmarshal(lmsConfig, &config); err != nil {
+		return nil, fmt.Errorf("decode %s: %w", LmsConfig, err)
+	}
+	return config.PickLocationCodes, nil
 }
 
 // Merge applies an RFC 7396 merge patch and normalizes the result for storage.

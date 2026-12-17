@@ -803,6 +803,21 @@ monographic components to Chapter, serial components to Article, manuscript text
 to Manuscript, notated music to MusicScore, maps to Map, nonmusical sound to
 SoundRecording, and musical sound to MusicRecording. Other types are omitted.
 
+## Staff requests and delivery email
+
+When the requester's Directory `illConfig.requesterSource` is `Staff`, send-request
+adds an `Email` electronic address to `requestedDeliveryInfo` unless the request
+already has one, ranked after the existing delivery options (`sortOrder` one
+above the highest). The address is the first nonblank Directory `email` of the
+selected pickup location, its parent entries up to the requesting institution,
+and the requesting institution itself. A request sent to the patron
+(`sendToPatron`) uses the patron's `Email` address from `patronInfo` when there
+is one, otherwise the requesting institution's, skipping the pickup location.
+Without an address, or when the requester's Directory entry cannot be read, the
+request is sent unchanged. Staff mode is intended for requesters with NCIP patron lookup
+disabled, where a request without a patron passes `validate-patron`; with lookup
+enabled, a blank patron still needs review.
+
 ## Holdings policy and request identifiers
 
 Holdings policy runs after the supplier availability lookup when the supplier's

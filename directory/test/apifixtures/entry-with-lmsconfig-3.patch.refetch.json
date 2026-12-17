@@ -9,13 +9,6 @@
     {"authority":"TEST","symbol":"ANINST"},
     {"authority":"TEST","symbol":"ANINSTTOO"}
   ],
-  "endpoints": [
-    {
-      "name": "Primary",
-      "type": "ISO18626",
-      "address": "https://whatever.host.tld/path"
-    }
-  ],
   "lmsConfig": {
     "address":"https://also.not.real",
     "fromAgency":"imladris",

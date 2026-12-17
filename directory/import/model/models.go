@@ -17,6 +17,12 @@ const lendToBorrowRatioMaxLength = 15
 
 var lendToBorrowRatioPattern = regexp.MustCompile(`^((0{0,3}[1-9]|0{0,2}[1-9][0-9]|0?[1-9][0-9]{2}|[1-9][0-9]{3})(\.[0-9]{1,2})?|0{1,4}\.([1-9][0-9]?|0[1-9])):((0{0,3}[1-9]|0{0,2}[1-9][0-9]|0?[1-9][0-9]{2}|[1-9][0-9]{3})(\.[0-9]{1,2})?|0{1,4}\.([1-9][0-9]?|0[1-9]))$`)
 
+// addressComponentTypes mirrors AddressComponentType in directory/api.yaml.
+var addressComponentTypes = []string{
+	"Department", "Premise", "Thoroughfare", "PostalCodeOrTown", "Locality", "AdministrativeArea",
+	"PostalCode", "PostBox", "PostOffice", "Country", "CountryCode", "Other",
+}
+
 type ConflictPolicy string
 
 const (
@@ -93,25 +99,23 @@ type EntryAggregate struct {
 }
 
 type EntryData struct {
-	Name              string            `json:"name"`
-	Type              string            `json:"type"`
-	Parent            *uuid.UUID        `json:"parent"`
-	Description       *string           `json:"description"`
-	OrganizationID    *string           `json:"organizationId"`
-	ContactName       *string           `json:"contactName"`
-	Email             *string           `json:"email"`
-	FromEmail         *string           `json:"fromEmail"`
-	Tenant            *string           `json:"tenant"`
-	Vendor            *string           `json:"vendor"`
-	PhoneNumber       *string           `json:"phoneNumber"`
-	LMSLocationCode   *string           `json:"lmsLocationCode"`
-	LendToBorrowRatio *string           `json:"lendToBorrowRatio"`
-	HRID              *string           `json:"hrid"`
-	TimeZone          *string           `json:"timeZone"`
-	Symbols           []SymbolRef       `json:"symbols"`
-	Endpoints         []ServiceEndpoint `json:"endpoints"`
-	Addresses         []Address         `json:"addresses"`
-	Closures          []Closure         `json:"closures"`
+	Name              string      `json:"name"`
+	Type              string      `json:"type"`
+	Parent            *uuid.UUID  `json:"parent"`
+	Description       *string     `json:"description"`
+	OrganizationID    *string     `json:"organizationId"`
+	ContactName       *string     `json:"contactName"`
+	Email             *string     `json:"email"`
+	FromEmail         *string     `json:"fromEmail"`
+	Tenant            *string     `json:"tenant"`
+	PhoneNumber       *string     `json:"phoneNumber"`
+	LMSLocationCode   *string     `json:"lmsLocationCode"`
+	LendToBorrowRatio *string     `json:"lendToBorrowRatio"`
+	HRID              *string     `json:"hrid"`
+	TimeZone          *string     `json:"timeZone"`
+	Symbols           []SymbolRef `json:"symbols"`
+	Addresses         []Address   `json:"addresses"`
+	Closures          []Closure   `json:"closures"`
 	// These fields hold the raw JSON containers from the import record.
 	// The import schema has already validated them.
 	CatalogConfig   json.RawMessage `json:"catalogConfig"`
@@ -148,12 +152,6 @@ func (d EntryData) Containers() map[string]json.RawMessage {
 	}
 }
 
-type ServiceEndpoint struct {
-	Name    string `json:"name"`
-	Type    string `json:"type"`
-	Address string `json:"address"`
-}
-
 type Address struct {
 	Type       string             `json:"type"`
 	Components []AddressComponent `json:"addressComponents"`
@@ -181,9 +179,6 @@ func (a *EntryAggregate) NormalizeAndValidate() error {
 	if !oneOf(a.Data.Type, "Institution", "Consortium", "Branch") {
 		return fmt.Errorf("invalid entry type: %s", a.Data.Type)
 	}
-	if a.Data.Vendor != nil && !oneOf(*a.Data.Vendor, "Alma", "ReShare", "CrossLink", "ILLiad", "Unknown") {
-		return fmt.Errorf("invalid entry vendor: %s", *a.Data.Vendor)
-	}
 	if a.Data.LendToBorrowRatio != nil && (len(*a.Data.LendToBorrowRatio) > lendToBorrowRatioMaxLength || !lendToBorrowRatioPattern.MatchString(*a.Data.LendToBorrowRatio)) {
 		return fmt.Errorf("invalid lendToBorrowRatio: must contain two positive unsigned decimals separated by a colon, each with at most four integer digits and two decimal places")
 	}
@@ -208,7 +203,7 @@ func (a *EntryAggregate) NormalizeAndValidate() error {
 			return fmt.Errorf("invalid address type: %s", address.Type)
 		}
 		for _, component := range address.Components {
-			if !oneOf(component.Type, "Thoroughfare", "Locality", "AdministrativeArea", "PostalCode", "CountryCode", "Other") {
+			if !oneOf(component.Type, addressComponentTypes...) {
 				return fmt.Errorf("invalid address component type: %s", component.Type)
 			}
 		}
