@@ -46,7 +46,7 @@ require (
 	github.com/teambition/rrule-go v1.8.2
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
