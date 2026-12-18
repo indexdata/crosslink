@@ -489,9 +489,8 @@ func requestedItemLocations(fields *ncip.ItemOptionalFields) (string, string) {
 		return "", ""
 	}
 	for _, itemLocation := range fields.Location {
-		names := itemLocation.LocationName.LocationNameInstance
 		var location, shelvingLocation string
-		for _, name := range names {
+		for _, name := range itemLocation.LocationName.LocationNameInstance {
 			if strings.TrimSpace(name.LocationNameValue) == "" {
 				continue
 			}
@@ -505,9 +504,6 @@ func requestedItemLocations(fields *ncip.ItemOptionalFields) (string, string) {
 					shelvingLocation = strings.TrimSpace(name.LocationNameValue)
 				}
 			}
-		}
-		if shelvingLocation == "" && location != "" && len(names) == 1 {
-			shelvingLocation = location
 		}
 		if location != "" || shelvingLocation != "" {
 			return location, shelvingLocation

@@ -228,7 +228,8 @@ func TestNcip1Configuration(t *testing.T) {
 	require.Equal(t, "request", decoded.RequestIdentifierValue)
 	require.Equal(t, "lms", decoded.UniqueAgencyId.Value)
 	require.Equal(t, "barcode", item.Barcode)
-	require.Equal(t, "Main", item.ShelvingLocation)
+	require.Equal(t, "Main", item.Location)
+	require.Empty(t, item.ShelvingLocation)
 }
 
 func TestNcip1Failures(t *testing.T) {
