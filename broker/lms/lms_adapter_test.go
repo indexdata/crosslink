@@ -62,7 +62,7 @@ func TestRequestedItemLocationsDoesNotCombineHierarchies(t *testing.T) {
 	})
 
 	assert.Equal(t, "Library A", location)
-	assert.Equal(t, "Library A", shelvingLocation)
+	assert.Empty(t, shelvingLocation)
 }
 
 func TestLookupUser(t *testing.T) {
