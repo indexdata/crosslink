@@ -376,6 +376,8 @@ func supplierBuiltInActions() []proapi.ActionCapability {
 				"callNumber",
 				"title",
 				"itemId",
+				"location",
+				"shelvingLocation",
 			},
 		},
 		{

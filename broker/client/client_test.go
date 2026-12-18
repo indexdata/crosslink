@@ -1284,7 +1284,9 @@ func TestRequestItemMappingClearsStaleSupplierCopy(t *testing.T) {
 	old := &iso18626.BibliographicRecordId{BibliographicRecordIdentifier: "old-copy"}
 	sup := &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP", LocalID: getPgText("bib"), ItemID: getPgText("new-copy"), CallNumber: getPgText("QA 76")}
 	ctx := createTransactionContext(events.Event{}, sup, &ill_db.Peer{}, common.BrokerModeTransparent)
-	ctx.transaction.IllTransactionData.SupplierInfo = []iso18626.SupplierInfo{{BibliographicRecordId: old, CallNumber: "old call"}, {BibliographicRecordId: old, CallNumber: "other call"}}
+	firstCode := &iso18626.TypeAgencyId{AgencyIdType: iso18626.TypeSchemeValuePair{Text: "ISIL"}, AgencyIdValue: "FIRST"}
+	secondCode := &iso18626.TypeAgencyId{AgencyIdType: iso18626.TypeSchemeValuePair{Text: "ISIL"}, AgencyIdValue: "SECOND"}
+	ctx.transaction.IllTransactionData.SupplierInfo = []iso18626.SupplierInfo{{SupplierCode: firstCode, BibliographicRecordId: old, CallNumber: "old call"}, {SupplierCode: secondCode, BibliographicRecordId: old, CallNumber: "other call"}}
 	message, _ := createRequestMessage(ctx)
 	assert.Equal(t, "new-copy", message.Request.SupplierInfo[0].BibliographicRecordId.BibliographicRecordIdentifier)
 	assert.Equal(t, "QA 76", message.Request.SupplierInfo[0].CallNumber)
@@ -1296,7 +1298,50 @@ func TestRequestItemMappingClearsStaleSupplierCopy(t *testing.T) {
 	message, _ = createRequestMessage(ctx)
 	for _, info := range message.Request.SupplierInfo {
 		assert.Nil(t, info.BibliographicRecordId)
-		assert.Empty(t, info.CallNumber)
 	}
+	assert.Equal(t, "QA 76", message.Request.SupplierInfo[0].CallNumber)
+	assert.Empty(t, message.Request.SupplierInfo[1].CallNumber)
 	assert.Equal(t, "bib", message.Request.BibliographicInfo.SupplierUniqueRecordId)
+}
+
+func TestCreateRequestMessageSendsLocationWithoutItem(t *testing.T) {
+	first := &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP1", LocalID: getPgText("bib"), CallNumber: getPgText("QA 76"),
+		Location: getPgText("MAIN"), ShelvingLocation: getPgText("Stacks")}
+	ctx := createTransactionContext(events.Event{}, first, &ill_db.Peer{}, common.BrokerModeTransparent)
+	ctx.transaction.IllTransactionData.SupplierInfo = []iso18626.SupplierInfo{{SummaryHoldings: "requester holdings", CallNumber: "requester call"}}
+	message, _ := createRequestMessage(ctx)
+	if assert.Len(t, message.Request.SupplierInfo, 1) {
+		info := message.Request.SupplierInfo[0]
+		assert.Equal(t, "QA 76", info.CallNumber)
+		assert.Equal(t, "Location: MAIN | Shelving: Stacks", info.SummaryHoldings)
+		assert.Nil(t, info.BibliographicRecordId)
+		if assert.NotNil(t, info.SupplierCode) {
+			assert.Equal(t, "SUP1", info.SupplierCode.AgencyIdValue)
+		}
+	}
+	assert.Equal(t, "requester holdings", ctx.transaction.IllTransactionData.SupplierInfo[0].SummaryHoldings)
+	assert.Equal(t, "requester call", ctx.transaction.IllTransactionData.SupplierInfo[0].CallNumber)
+
+	ctx.selectedSupplier = &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP2", LocalID: getPgText("bib")}
+	message, _ = createRequestMessage(ctx)
+	if assert.Len(t, message.Request.SupplierInfo, 1) {
+		info := message.Request.SupplierInfo[0]
+		assert.Empty(t, info.CallNumber)
+		assert.Empty(t, info.SummaryHoldings)
+		assert.Nil(t, info.BibliographicRecordId)
+	}
+
+	ctx.transaction.IllTransactionData.SupplierInfo = nil
+	ctx.selectedSupplier = &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP3", LocalID: getPgText("bib"), ShelvingLocation: getPgText("Stacks")}
+	message, _ = createRequestMessage(ctx)
+	if assert.Len(t, message.Request.SupplierInfo, 1) {
+		assert.Equal(t, "Shelving: Stacks", message.Request.SupplierInfo[0].SummaryHoldings)
+	}
+
+	ctx.selectedSupplier = &ill_db.LocatedSupplier{SupplierSymbol: "ISIL:SUP4", LocalID: getPgText("bib")}
+	message, _ = createRequestMessage(ctx)
+	for _, info := range message.Request.SupplierInfo {
+		assert.Empty(t, info.CallNumber)
+		assert.Empty(t, info.SummaryHoldings)
+	}
 }

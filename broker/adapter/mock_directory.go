@@ -92,6 +92,10 @@ func (m *MockDirectoryLookupAdapter) Lookup(ctx common.ExtendedContext, params D
 	if len(params.Symbols) == 0 {
 		return []DirectoryEntry{}, "", errors.New("no symbols provided")
 	}
+	if params.PickLocationCode != "" {
+		// Mock entries have no pick location codes.
+		return []DirectoryEntry{}, "pick location lookup", nil
+	}
 	if strings.Contains(params.Symbols[0], "error") {
 		return []DirectoryEntry{}, "", errors.New("there is an error")
 	}

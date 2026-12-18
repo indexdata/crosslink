@@ -67,6 +67,38 @@ func TestCachedPeerByDirectoryEntryID(t *testing.T) {
 	}
 }
 
+func TestCacheDirectoryEntry(t *testing.T) {
+	ctx := common.CreateExtCtxWithArgs(context.Background(), nil)
+	id := uuid.New()
+	entry := adapter.DirectoryEntry{Name: "Original branch", CustomData: dirapi.Entry{Id: &id, Name: "Original branch"}}
+	created, err := illRepo.CacheDirectoryEntry(ctx, entry)
+	require.NoError(t, err)
+	require.Equal(t, entry.CustomData, created.CustomData)
+	_, err = illRepo.SaveBranchSymbol(ctx, SaveBranchSymbolParams{PeerID: created.ID, SymbolValue: "ISIL:" + uuid.NewString()})
+	require.NoError(t, err)
+	branches, err := illRepo.GetBranchSymbolsByPeerId(ctx, created.ID)
+	require.NoError(t, err)
+
+	entry.Name, entry.CustomData.Name = "Updated branch", "Updated branch"
+	cached, err := illRepo.CacheDirectoryEntry(ctx, entry)
+	require.NoError(t, err)
+	require.Equal(t, created, cached, "a fresh peer is returned unchanged")
+
+	created.RefreshTime = Get10MinsAgo()
+	_, err = illRepo.SavePeer(ctx, SavePeerParams(created))
+	require.NoError(t, err)
+	refreshed, err := illRepo.CacheDirectoryEntry(ctx, entry)
+	require.NoError(t, err)
+	require.Equal(t, created.ID, refreshed.ID)
+	require.Equal(t, "Updated branch", refreshed.CustomData.Name)
+	remaining, err := illRepo.GetBranchSymbolsByPeerId(ctx, created.ID)
+	require.NoError(t, err)
+	require.Equal(t, branches, remaining)
+
+	_, err = illRepo.CacheDirectoryEntry(ctx, adapter.DirectoryEntry{})
+	require.Error(t, err)
+}
+
 func TestDirectoryEntryCacheMissAndSymbolReuse(t *testing.T) {
 	ctx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	id := uuid.New()

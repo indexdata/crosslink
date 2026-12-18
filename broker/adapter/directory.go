@@ -24,6 +24,9 @@ type DirectoryLookupParams struct {
 	Symbols []string
 	Tenant  string
 	EntryID string
+	// PickLocationCode restricts a symbol lookup to entries with this exact code.
+	// Matching branches are included even if they have no symbols of their own.
+	PickLocationCode string
 }
 
 type DirectoryEntry struct {

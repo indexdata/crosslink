@@ -67,7 +67,7 @@ func TestBuiltInStateModelCapabilities(t *testing.T) {
 		return a.Name == string(LenderActionSupplyDocument) && slices.Equal(a.Parameters, []string{"note", "deliveryUrl"})
 	}))
 	assert.True(t, slices.ContainsFunc(c.SupplierActions, func(a proapi.ActionCapability) bool {
-		return a.Name == string(LenderActionAddItem) && slices.Equal(a.Parameters, []string{"barcode", "callNumber", "title", "itemId"})
+		return a.Name == string(LenderActionAddItem) && slices.Equal(a.Parameters, []string{"barcode", "callNumber", "title", "itemId", "location", "shelvingLocation"})
 	}))
 	assert.True(t, slices.ContainsFunc(c.SupplierActions, func(a proapi.ActionCapability) bool {
 		return a.Name == string(LenderActionRemoveItem) && slices.Equal(a.Parameters, []string{"barcode"})

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -148,6 +149,8 @@ func matchClause(clause *cql.Clause, entry directory.Entry, symbolsByEntryID map
 			return matchSymbol(sc, symbolsByEntryID[entry.Parent.String()], "parentSymbol")
 		case "tenant":
 			return matchOptionalString(sc, entry.Tenant, false)
+		case "pickLocationCode":
+			return matchPickLocationCode(sc, entry)
 		default:
 			return false, fmt.Errorf("unsupported index %s", sc.Index)
 		}
@@ -302,6 +305,27 @@ func matchSymbol(sc *cql.SearchClause, symbols *[]directory.Symbol, index string
 	default:
 		return false, fmt.Errorf("unsupported relation %s for %s", sc.Relation, index)
 	}
+}
+
+// matchPickLocationCode matches a whole code, case included. With ==, an
+// unescaped wildcard in the term is an error.
+func matchPickLocationCode(sc *cql.SearchClause, entry directory.Entry) (bool, error) {
+	allowMasking := sc.Relation == cql.EQ || sc.Relation == cql.EXACT
+	if !allowMasking && sc.Relation != cql.Relation("==") {
+		return false, fmt.Errorf("unsupported relation %s for pickLocationCode", sc.Relation)
+	}
+	term, pattern, err := parseCQLTerm(sc.Term, allowMasking)
+	if err != nil {
+		return false, err
+	}
+	if entry.LmsConfig == nil || entry.LmsConfig.PickLocationCodes == nil {
+		return false, nil
+	}
+	codes := *entry.LmsConfig.PickLocationCodes
+	if pattern != nil {
+		return slices.ContainsFunc(codes, pattern.MatchString), nil
+	}
+	return slices.Contains(codes, term), nil
 }
 
 func matchQuery(query *cql.Query, entry directory.Entry, symbolsByEntryID map[string]*[]directory.Symbol) (bool, error) {
