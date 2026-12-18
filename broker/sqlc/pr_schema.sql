@@ -102,6 +102,14 @@ CREATE INDEX idx_item_call_number_pr_id
     ON item (lower(call_number) text_pattern_ops, pr_id)
     WHERE call_number IS NOT NULL;
 
+CREATE INDEX idx_item_location_pr_id
+    ON item (lower(location) text_pattern_ops, pr_id)
+    WHERE location IS NOT NULL;
+
+CREATE INDEX idx_item_shelving_location_pr_id
+    ON item (lower(shelving_location) text_pattern_ops, pr_id)
+    WHERE shelving_location IS NOT NULL;
+
 CREATE TABLE notification
 (
     id              VARCHAR PRIMARY KEY,

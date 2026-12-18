@@ -159,7 +159,13 @@ func ParsePatronRequestsCql(cqlString string) (pgcql.Query, error) {
 	itemCorrelation := "cql_item.pr_id = patron_request_search_view.id"
 	def.AddField("item_id", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.item_id").WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
 	def.AddField("barcode", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.barcode").WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
-	def.AddField("call_number", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.call_number").WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
+	// A request can have several items, so each sort expression gives its smallest lower-cased value.
+	itemSort := func(column string) string {
+		return "(SELECT min(lower(i." + column + ")) FROM item i WHERE i.pr_id = patron_request_search_view.id)"
+	}
+	def.AddField("call_number", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.call_number").WithSortExpression(itemSort("call_number")).WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
+	def.AddField("pick_location_code", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.location").WithSortExpression(itemSort("location")).WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
+	def.AddField("shelving_location", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.shelving_location").WithSortExpression(itemSort("shelving_location")).WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
 
 	f = pgcql.NewFieldString().WithLikeOps()
 	def.AddField("patron", f)

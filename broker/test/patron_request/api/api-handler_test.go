@@ -1525,6 +1525,74 @@ func TestServerChoice(t *testing.T) {
 	assert.Equal(t, int64(0), foundPrs.About.Count)
 }
 
+func TestItemLocationCQL(t *testing.T) {
+	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
+	tag := uuid.NewString()
+	supSymbol := "ISIL:SUP-" + tag
+	// Each request gets its items' locations, in the order given.
+	type itemLoc struct{ location, shelving, callNumber string }
+	create := func(items ...itemLoc) string {
+		prId := uuid.NewString()
+		_, err := prRepo.CreatePatronRequest(appCtx, pr_db.CreatePatronRequestParams{
+			ID:             prId,
+			CreatedAt:      pgtype.Timestamp{Time: time.Now(), Valid: true},
+			Side:           prservice.SideLending,
+			SupplierSymbol: pgtype.Text{String: supSymbol, Valid: true},
+			State:          prservice.LenderStateValidated,
+			Language:       "english",
+			IllRequest:     iso18626.Request{},
+			Items:          []pr_db.PrItem{},
+		})
+		require.NoError(t, err)
+		for _, it := range items {
+			_, err = prRepo.SaveItem(appCtx, pr_db.SaveItemParams{
+				ID:               uuid.NewString(),
+				PrID:             prId,
+				Barcode:          uuid.NewString(),
+				Location:         pgtype.Text{String: it.location, Valid: it.location != ""},
+				ShelvingLocation: pgtype.Text{String: it.shelving, Valid: it.shelving != ""},
+				CallNumber:       pgtype.Text{String: it.callNumber, Valid: it.callNumber != ""},
+				CreatedAt:        pgtype.Timestamp{Time: time.Now(), Valid: true},
+			})
+			require.NoError(t, err)
+		}
+		return prId
+	}
+	pick := func(code string) string { return code + "-" + tag }
+	// a's two items hold one value below b's and one above it, so the sorts below fail if they use the largest value.
+	a := create(itemLoc{pick("Zulu"), pick("Stack-Z"), "Z-9"}, itemLoc{pick("alpha"), pick("Stack-A"), "A-1"})
+	b := create(itemLoc{pick("Gamma"), pick("Stack-M"), "M-5"})
+	none := create()
+
+	list := func(cql string) []string {
+		var found proapi.PatronRequests
+		respBytes := httpRequest(t, "GET", basePath+"?symbol="+url.QueryEscape(supSymbol)+"&side=lending&cql="+url.QueryEscape(cql), nil, 200)
+		require.NoError(t, json.Unmarshal(respBytes, &found))
+		ids := []string{}
+		for _, pr := range found.Items {
+			ids = append(ids, pr.Id)
+		}
+		return ids
+	}
+
+	// A code matches whole and without regard to case.
+	assert.Equal(t, []string{b}, list("pick_location_code="+strings.ToLower(pick("GAMMA"))))
+	assert.ElementsMatch(t, []string{a}, list("pick_location_code="+pick("ZULU")))
+	assert.Empty(t, list("pick_location_code=Gam-"+tag))
+	// A wildcard matches the start of a code.
+	assert.ElementsMatch(t, []string{a, b}, list("pick_location_code=*-"+tag))
+	assert.Equal(t, []string{a}, list("pick_location_code=alp*"))
+	assert.Equal(t, []string{b}, list("shelving_location="+strings.ToUpper(pick("stack-m"))))
+	assert.Equal(t, []string{a}, list("shelving_location=stack-a*"))
+
+	// A request with several items sorts by its smallest value, and one with no items sorts last.
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby pick_location_code"))
+	assert.Equal(t, []string{none, b, a}, list("cql.allRecords=1 sortby pick_location_code/sort.descending"))
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby shelving_location"))
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby call_number"))
+	assert.Equal(t, []string{none, b, a}, list("cql.allRecords=1 sortby call_number/sort.descending"))
+}
+
 func TestRequesterSupplierNameCQL(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	reqSymbol := "ISIL:REQ-" + uuid.NewString()
