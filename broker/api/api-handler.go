@@ -301,7 +301,7 @@ func (a *ApiHandler) GetPeers(w http.ResponseWriter, r *http.Request, params oap
 			AddInternalError(ctx, w, e)
 			return
 		}
-		apiPeer := toApiPeer(p, symbols, branchSymbols)
+		apiPeer := peerResponse(r, p, symbols, branchSymbols)
 		resp.Items = append(resp.Items, apiPeer)
 	}
 	resp.About = CollectAboutData(count, dbparams.Offset, dbparams.Limit, r)
@@ -370,7 +370,7 @@ func (a *ApiHandler) PostPeers(w http.ResponseWriter, r *http.Request) {
 		AddInternalError(ctx, w, err)
 		return
 	}
-	apiPeer := toApiPeer(peer, symbols, branchSymbols)
+	apiPeer := peerResponse(r, peer, symbols, branchSymbols)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(apiPeer)
@@ -458,7 +458,7 @@ func (a *ApiHandler) GetPeersId(w http.ResponseWriter, r *http.Request, id strin
 		AddInternalError(ctx, w, err)
 		return
 	}
-	apiPeer := toApiPeer(peer, symbols, branchSymbols)
+	apiPeer := peerResponse(r, peer, symbols, branchSymbols)
 	WriteJsonResponse(w, apiPeer)
 }
 
@@ -560,7 +560,7 @@ func (a *ApiHandler) PutPeersId(w http.ResponseWriter, r *http.Request, id strin
 		AddInternalError(ctx, w, err)
 		return
 	}
-	apiPeer := toApiPeer(peer, symbols, branchSymbols)
+	apiPeer := peerResponse(r, peer, symbols, branchSymbols)
 	WriteJsonResponse(w, apiPeer)
 }
 
@@ -685,6 +685,23 @@ func getString(value pgtype.Text) string {
 	} else {
 		return ""
 	}
+}
+
+// peerResponse returns the API form of a peer for the route it is served on.
+// A /broker route is open to any Okapi user with a peer read permission, so
+// customData is left out there. It holds the peer's cached Directory entry,
+// which includes LMS and catalog credentials. The un-prefixed routes, where
+// operators manage peers, return the peer in full.
+//
+// PutPeersId replaces customData with what the body carries, so a body built
+// from a /broker response would clear it. This cannot happen through Okapi
+// while the module descriptor declares no route that writes a peer.
+func peerResponse(r *http.Request, peer ill_db.Peer, symbols []ill_db.Symbol, branchSymbols []ill_db.BranchSymbol) oapi.Peer {
+	apiPeer := toApiPeer(peer, symbols, branchSymbols)
+	if tenant.IsOkapiRequest(r) {
+		apiPeer.CustomData = nil
+	}
+	return apiPeer
 }
 
 func toApiPeer(peer ill_db.Peer, symbols []ill_db.Symbol, branchSymbols []ill_db.BranchSymbol) oapi.Peer {

@@ -791,7 +791,7 @@ components:
           description: Broker mode, e.g "opaque", "transparent" or "translucent"
         customData:
           type: object
-          description: Custom data of peer
+          description: Custom data of peer. Left out of responses on the /broker endpoints.
           additionalProperties: true
         httpHeaders:
           type: object

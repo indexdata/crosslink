@@ -848,6 +848,9 @@ func hasNonZeroCost(value *iso18626.TypeCosts) bool {
 	return value != nil && value.MonetaryValue.Base != 0
 }
 
+// toNotificationCost converts an ISO 18626 cost to a numeric. XSDDecimal's Exp
+// counts the digits after the decimal point ("12.50" is Base 1250, Exp 2),
+// whereas a numeric's Exp is a power of ten, so its sign is flipped.
 func toNotificationCost(value *iso18626.TypeCosts) (pgtype.Numeric, pgtype.Text, error) {
 	costExp, err := safeConvertInt32(value.MonetaryValue.Exp)
 	if err != nil {
@@ -856,7 +859,7 @@ func toNotificationCost(value *iso18626.TypeCosts) (pgtype.Numeric, pgtype.Text,
 	return pgtype.Numeric{
 			Valid: true,
 			Int:   big.NewInt(int64(value.MonetaryValue.Base)),
-			Exp:   costExp,
+			Exp:   -costExp,
 		},
 		getDbText(value.CurrencyCode.Text),
 		nil
