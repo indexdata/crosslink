@@ -735,6 +735,28 @@ func TestPeersCRUD(t *testing.T) {
 	}
 }
 
+func TestPeersOkapiRoutesOmitCustomData(t *testing.T) {
+	toCreate := oapi.Peer{
+		Id:            uuid.New().String(),
+		Name:          "Peer with cached entry",
+		Url:           "https://url.com",
+		Symbols:       []string{"ISIL:CACHED"},
+		RefreshPolicy: oapi.Never,
+		CustomData:    &dirapi.Entry{Name: "Cached entry"},
+	}
+	jsonBytes, err := json.Marshal(toCreate)
+	assert.NoError(t, err)
+	httpRequest(t, "POST", "/peers", jsonBytes, "", http.StatusCreated)
+	defer httpRequest(t, "DELETE", "/peers/"+toCreate.Id, nil, "", http.StatusNoContent)
+
+	for _, path := range []string{"/peers/" + toCreate.Id, "/peers?cql=" + url.QueryEscape("symbol any ISIL:CACHED")} {
+		assert.Contains(t, string(getResponseBody(t, path)), `"customData"`, path)
+		okapi := string(getResponseBody(t, "/broker"+path))
+		assert.Contains(t, okapi, toCreate.Id, path)
+		assert.NotContains(t, okapi, `"customData"`, path)
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	tests := []struct {
 		name     string
