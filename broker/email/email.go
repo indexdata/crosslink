@@ -21,6 +21,7 @@ import (
 	"text/template/parse"
 	"unicode/utf8"
 
+	"github.com/indexdata/crosslink/broker/common"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/iso18626"
 	"github.com/indexdata/go-utils/utils"
@@ -341,7 +342,7 @@ func GetPullSlipData(pr pr_db.PatronRequest, notes []pr_db.Notification, conditi
 		data.DueDate = pr.DueAt.Time.Format(DATE_LAYOUT)
 	}
 	if pr.IllResponse.ReturnInfo != nil && pr.IllResponse.ReturnInfo.PhysicalAddress != nil {
-		data.ReturnAddress = formatPhysicalAddress(pr.IllResponse.ReturnInfo.PhysicalAddress)
+		data.ReturnAddress = common.FormatPhysicalAddress(pr.IllResponse.ReturnInfo.PhysicalAddress)
 	}
 	if service := pr.IllRequest.ServiceInfo; service != nil {
 		if service.NeedBeforeDate != nil && !service.NeedBeforeDate.IsZero() {
@@ -1074,7 +1075,7 @@ func getPickupLocation(request pr_db.PatronRequest) string {
 	if len(request.IllRequest.RequestedDeliveryInfo) > 0 && request.IllRequest.RequestedDeliveryInfo[0].Address != nil {
 		address := *request.IllRequest.RequestedDeliveryInfo[0].Address
 		if address.PhysicalAddress != nil {
-			return formatPhysicalAddress(address.PhysicalAddress)
+			return common.FormatPhysicalAddress(address.PhysicalAddress)
 		} else if address.ElectronicAddress != nil && address.ElectronicAddress.ElectronicAddressData != "" {
 			return address.ElectronicAddress.ElectronicAddressData
 		}
@@ -1101,29 +1102,6 @@ func getPickupURL(request pr_db.PatronRequest) string {
 		}
 	}
 	return ""
-}
-
-func formatPhysicalAddress(a *iso18626.PhysicalAddress) string {
-	parts := []string{}
-	if a.Line1 != "" {
-		parts = append(parts, a.Line1)
-	}
-	if a.Line2 != "" {
-		parts = append(parts, a.Line2)
-	}
-	if a.Locality != "" {
-		parts = append(parts, a.Locality)
-	}
-	if a.PostalCode != "" {
-		parts = append(parts, a.PostalCode)
-	}
-	if a.Region != nil && a.Region.Text != "" {
-		parts = append(parts, a.Region.Text)
-	}
-	if a.Country != nil && a.Country.Text != "" {
-		parts = append(parts, a.Country.Text)
-	}
-	return strings.Join(parts, ", ")
 }
 
 func GetBatchEmailData(fullCount int64, actualCount int, batchQuery string) BatchEmailData {

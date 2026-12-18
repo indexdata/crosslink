@@ -162,33 +162,26 @@ func (r *PgPrRepo) ListPatronRequests(ctx common.ExtendedContext, params ListPat
 func (r *PgPrRepo) GetPatronRequestsFacets(ctx common.ExtendedContext, facetFields []string, pgcql pgcql.Query) ([]Facet, error) {
 	var facets []Facet
 	for _, field := range facetFields {
-		switch field {
-		case "requester_symbol", "supplier_symbol":
-			rows, err := r.queries.GetPatronRequestsFacetsCql(ctx, r.GetConnOrTx(), field, pgcql)
-			if err != nil {
-				return nil, err
-			}
-			var values []FacetValue
-			for _, row := range rows {
-				if row.Value.Valid {
-					value := FacetValue{
-						Value: row.Value.String,
-						Count: row.Count,
-					}
-					if row.Label.Valid {
-						label := row.Label.String
-						value.Label = &label
-					}
-					values = append(values, value)
-				}
-			}
-			facets = append(facets, Facet{
-				Field:  field,
-				Values: values,
-			})
-		default:
-			return nil, fmt.Errorf("%w: %s", ErrUnsupportedFacet, field)
+		rows, err := r.queries.GetPatronRequestsFacetsCql(ctx, r.GetConnOrTx(), field, pgcql)
+		if err != nil {
+			return nil, err
 		}
+		var values []FacetValue
+		for _, row := range rows {
+			value := FacetValue{
+				Value: row.Value.String,
+				Count: row.Count,
+			}
+			if row.Label.Valid {
+				label := row.Label.String
+				value.Label = &label
+			}
+			values = append(values, value)
+		}
+		facets = append(facets, Facet{
+			Field:  field,
+			Values: values,
+		})
 	}
 	return facets, nil
 }
