@@ -159,7 +159,7 @@ func ParsePatronRequestsCql(cqlString string) (pgcql.Query, error) {
 	itemCorrelation := "cql_item.pr_id = patron_request_search_view.id"
 	def.AddField("item_id", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.item_id").WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
 	def.AddField("barcode", pgcql.NewFieldExistsString("item", "cql_item", itemCorrelation, "cql_item.barcode").WithField(pgcql.NewFieldString().WithLikeOps().WithLower()))
-	// A request can have several items, so each sort expression gives its smallest lower-cased value.
+	// Use the smallest value across all items even when sorting in descending order.
 	itemSort := func(column string) string {
 		return "(SELECT min(lower(i." + column + ")) FROM item i WHERE i.pr_id = patron_request_search_view.id)"
 	}
@@ -194,6 +194,13 @@ func ParsePatronRequestsCql(cqlString string) (pgcql.Query, error) {
 	f = pgcql.NewFieldString().WithLikeOps().WithPrefixMatchOnly().WithLower()
 	def.AddField("supplier_name", f)
 
+	// pick_location_id="" matches requests that have a pick location.
+	f = pgcql.NewFieldString().WithExact().WithColumn("supplier_pick_location_id::text")
+	def.AddField("pick_location_id", f)
+
+	f = pgcql.NewFieldString().WithLikeOps().WithPrefixMatchOnly().WithLower().WithColumn("supplier_pick_location_name")
+	def.AddField("pick_location_name", f)
+
 	var parser cql.Parser
 	query, err := parser.Parse(cqlString)
 	if err != nil {
@@ -204,31 +211,30 @@ func ParsePatronRequestsCql(cqlString string) (pgcql.Query, error) {
 
 // facetValuePlaceholder and facetLabelPlaceholder are the placeholder column names
 // in the getPatronRequestsFacets SQL template. GetPatronRequestsFacetsCql substitutes
-// them with the requested facet's symbol (value) and peer-name (label) columns.
+// them with the requested facet's value and label columns.
 const (
 	facetValuePlaceholder = "requester_symbol"
 	facetLabelPlaceholder = "requester_name"
 )
 
-// facetLabelColumns maps each supported facet field (a symbol column) to the
-// peer-name column used as its display label.
-var facetLabelColumns = map[string]string{
-	"requester_symbol": "requester_name",
-	"supplier_symbol":  "supplier_name",
+// facetColumns lists the SQL expressions for each facet's value and display label.
+var facetColumns = map[string]struct{ value, label string }{
+	"requester_symbol": {"requester_symbol", "requester_name"},
+	"supplier_symbol":  {"supplier_symbol", "supplier_name"},
+	"pick_location_id": {"supplier_pick_location_id::text", "supplier_pick_location_name"},
 }
 
 func (q *Queries) GetPatronRequestsFacetsCql(ctx context.Context, db DBTX, facetField string, pgcql pgcql.Query) ([]GetPatronRequestsFacetsRow, error) {
 	if pgcql == nil {
 		return nil, fmt.Errorf("pgcql.Query must not be nil; use cql.allRecords=1 for no filter")
 	}
-	labelField, ok := facetLabelColumns[facetField]
+	columns, ok := facetColumns[facetField]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedFacet, facetField)
 	}
-	// facetField is validated against an allowlist by the caller (GetPatronRequestsFacets)
-	// and the map lookup above, so both columns are safe to substitute directly.
-	sql := strings.ReplaceAll(getPatronRequestsFacets, facetValuePlaceholder, facetField)
-	sql = strings.ReplaceAll(sql, facetLabelPlaceholder, labelField)
+	// Both columns come from the allowlist above, so they are safe to substitute directly.
+	sql := strings.ReplaceAll(getPatronRequestsFacets, facetValuePlaceholder, columns.value)
+	sql = strings.ReplaceAll(sql, facetLabelPlaceholder, columns.label)
 
 	idx := strings.Index(sql, "GROUP BY")
 	if idx == -1 {
@@ -354,6 +360,8 @@ func (q *Queries) ListPatronRequestsCql(ctx context.Context, db DBTX, arg ListPa
 			&i.PatronRequestSearchView.UnreadNotificationsCount,
 			&i.PatronRequestSearchView.RequesterName,
 			&i.PatronRequestSearchView.SupplierName,
+			&i.PatronRequestSearchView.SupplierPickLocationName,
+			&i.PatronRequestSearchView.SupplierPickLocationAddresses,
 			&i.FullCount,
 		); err != nil {
 			return nil, nil, err

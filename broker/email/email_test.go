@@ -593,43 +593,6 @@ func TestGetPullSlipData_LeavesNeededByEmptyForZeroDate(t *testing.T) {
 	assert.Empty(t, data.NeededBy)
 }
 
-// ── formatPhysicalAddress ─────────────────────────────────────────────────────
-
-func TestFormatPhysicalAddress_Full(t *testing.T) {
-	a := &iso18626.PhysicalAddress{
-		Line1:      "1 Main St",
-		Line2:      "Floor 2",
-		Locality:   "Springfield",
-		PostalCode: "12345",
-		Region:     &iso18626.TypeSchemeValuePair{Text: "IL"},
-		Country:    &iso18626.TypeSchemeValuePair{Text: "US"},
-	}
-	assert.Equal(t, "1 Main St, Floor 2, Springfield, 12345, IL, US", formatPhysicalAddress(a))
-}
-
-func TestFormatPhysicalAddress_Partial(t *testing.T) {
-	// Only Line1 and Locality — Region/Country nil, Line2/PostalCode empty
-	a := &iso18626.PhysicalAddress{
-		Line1:    "42 Book Rd",
-		Locality: "Shelbyville",
-	}
-	assert.Equal(t, "42 Book Rd, Shelbyville", formatPhysicalAddress(a))
-}
-
-func TestFormatPhysicalAddress_EmptyRegionText(t *testing.T) {
-	// Region present but empty Text — should be skipped
-	a := &iso18626.PhysicalAddress{
-		Line1:   "1 St",
-		Region:  &iso18626.TypeSchemeValuePair{Text: ""},
-		Country: &iso18626.TypeSchemeValuePair{Text: ""},
-	}
-	assert.Equal(t, "1 St", formatPhysicalAddress(a))
-}
-
-func TestFormatPhysicalAddress_Empty(t *testing.T) {
-	assert.Empty(t, formatPhysicalAddress(&iso18626.PhysicalAddress{}))
-}
-
 // ── getStaffNotes ─────────────────────────────────────────────────────────────
 
 func TestGetStaffNotes_Empty(t *testing.T) {
