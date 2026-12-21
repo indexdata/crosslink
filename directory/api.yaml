@@ -1119,7 +1119,10 @@ paths:
           $ref: '#/components/responses/InternalServerError'
     post:
       summary: Create a new Closure
-      description: Create a new Closure
+      description: |
+        Create a new Closure. Returns HTTP 400 if startDate or endDate is in the
+        past, or endDate precedes startDate. A date counts as past once it has
+        ended in UTC-12, so a date that is still today anywhere is accepted.
       operationId: addClosure
       requestBody:
         description: Closure to add
@@ -1179,7 +1182,11 @@ paths:
           $ref: '#/components/responses/InternalServerError'
     patch:
       summary: Update a Closure
-      description: Update a Closure
+      description: |
+        Update a Closure. Returns HTTP 400 if a supplied startDate or endDate is
+        in the past and differs from the stored value, or if the resulting
+        endDate precedes startDate. Resubmitting a stored past date is accepted,
+        so an ongoing closure can still be edited. Past is judged as on create.
       operationId: updateClosure
       parameters:
         - name: id
