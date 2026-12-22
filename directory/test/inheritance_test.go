@@ -333,8 +333,12 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 	response, body = jsonReq(t, http.MethodPatch, branchPath, reparent, consortialHeaders)
 	require.Equal(t, http.StatusNoContent, response.StatusCode, body)
 	lms := getEntryJSON(t, branchPath, systemHeaders)["lmsConfig"].(map[string]any)
-	require.Equal(t, "https://other.example", lms["address"], "reparenting changes inherited values on the next read")
-	require.NotContains(t, lms, "fromAgencyAuthentication", "protected values never cross a tenant boundary")
+	require.Equal(t, "OTHER", lms["fromAgency"], "reparenting changes inherited values on the next read")
+	require.Equal(t, "https://other.example", lms["address"], "a branch inherits protected values from another tenant")
+	require.Equal(t, "other-secret", lms["fromAgencyAuthentication"], "a branch inherits protected values from another tenant")
+	lms = getEntryJSON(t, branchPath, ownerHeaders)["lmsConfig"].(map[string]any)
+	require.Equal(t, "***", lms["address"], "the branch's own admin can't see another tenant's values")
+	require.Equal(t, "***", lms["fromAgencyAuthentication"], "the branch's own admin can't see another tenant's values")
 }
 
 const hierarchyDenied = "Only consortial administrators may change an entry's parent or type"

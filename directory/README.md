@@ -489,9 +489,9 @@ changes nothing. Resubmitting the value already stored is accepted. `null` is
 always accepted, so values stored before these rules (such as branch NCIP
 settings from earlier migration exports) can be cleared; until then they keep
 overriding inherited values. A container `null`, such as `"lmsConfig": null`,
-removes the entry's whole local configuration. Changing an entry's type keeps its
-stored values. Clearing `lmsConfig.address` or `fromAgency` stores the empty
-string, which reads treat as unset.
+removes the entry's whole local configuration. Only consortial administrators may
+change an entry's parent or type. Changing the type preserves stored values.
+An empty `lmsConfig.address` or `fromAgency` counts as unset.
 
 Because null now means "inherit", these values switch a setting off locally:
 `defaultLoanPeriod: 0` (omitted from merged reads), `ncipVersion: "default"`
@@ -502,13 +502,12 @@ and `[]` for lists. An institution can replace an inherited
 `025_inheritance_off_values` before deploying; its down migration converts these
 values back to null.
 
-Protected values: `fromAgencyAuthentication` is never inherited from an entry with
-a different tenant. A protected value is shown only to callers who may see
-sensitive fields on both the entry that stores it and the entry being read.
-Others get `***` in its place, even when it is an empty string. An unset value
-stays unset, so they can tell whether there is one. A write that sets a protected
-field to `***` is rejected. Only consortial administrators may change an entry's
-parent or type.
+`lmsConfig.address` and `lmsConfig.fromAgencyAuthentication` are protected.
+Branches inherit them like the rest of the NCIP connection, even from an
+institution in another tenant. To see either value, callers need access to
+sensitive fields on both the requested entry and the entry that stores it.
+Otherwise, Directory returns `***` for set values, including empty credentials.
+Unset fields stay unset. Directory rejects writes of `***` to either field.
 
 The broker serves Directory entries from its peer cache, so a parent change
 reaches ILL processing after the cache refreshes. Host-profile defaults still
