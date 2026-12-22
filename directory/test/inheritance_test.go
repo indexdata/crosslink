@@ -317,12 +317,28 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 	require.Equal(t, "secret", credential(ownerHeaders), "the owner sees a credential inherited within its tenant")
 	require.Equal(t, "***", credential(publicHeaders), "other callers see that a credential is set, but not what it is")
 	require.Equal(t, "***", credential(map[string]string{"X-Okapi-Tenant": "OTHER", "X-Okapi-Permissions": `["directory.institution.all"]`}))
+	mergeConfig(t, tree.institution, "lmsConfig", `{"fromAgencyAuthentication":""}`)
+	require.Equal(t, "***", credential(publicHeaders), "an empty credential is masked too")
 	storeConfig(t, tree.institution, "lmsConfig", `{"address":"https://ncip.example","fromAgency":"INST"}`)
 	require.NotContains(t, getEntryJSON(t, branchPath, publicHeaders)["lmsConfig"], "fromAgencyAuthentication", "an unset credential is not masked")
+
+	zoomConfig := func(path string, headers map[string]string) any {
+		t.Helper()
+		return getEntryJSON(t, path, headers)["catalogConfig"].(map[string]any)["zoom"]
+	}
+	const storedZoom = `{"zoom":{"address":"z3950.example:210/db","options":{"user":"u","password":"p"}}}`
+	hiddenZoom := map[string]any{"address": "z3950.example:210/db"}
+	fullZoom := map[string]any{"address": "z3950.example:210/db", "options": map[string]any{"user": "u", "password": "p"}}
+	storeConfig(t, tree.institution, "catalogConfig", storedZoom)
+	for _, path := range []string{entryPath(tree.institution), branchPath} {
+		require.Equal(t, fullZoom, zoomConfig(path, ownerHeaders))
+		require.Equal(t, hiddenZoom, zoomConfig(path, publicHeaders), "ZOOM options are left out for other callers")
+	}
 
 	other := uuid.New()
 	sqlExec(t, `INSERT INTO entries (id, name, type, parent, tenant) VALUES ($1, 'Other institution', 'Institution', $2, 'OTHER')`, other, fixtureConsortium)
 	storeConfig(t, other, "lmsConfig", `{"address":"https://other.example","fromAgency":"OTHER","fromAgencyAuthentication":"other-secret"}`)
+	storeConfig(t, other, "catalogConfig", storedZoom)
 
 	reparent := fmt.Sprintf(`{"parent":"%s"}`, other)
 	response, body := jsonReq(t, http.MethodPatch, branchPath, reparent, ownerHeaders)
@@ -339,6 +355,8 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 	lms = getEntryJSON(t, branchPath, ownerHeaders)["lmsConfig"].(map[string]any)
 	require.Equal(t, "***", lms["address"], "the branch's own admin can't see another tenant's values")
 	require.Equal(t, "***", lms["fromAgencyAuthentication"], "the branch's own admin can't see another tenant's values")
+	require.Equal(t, fullZoom, zoomConfig(branchPath, systemHeaders))
+	require.Equal(t, hiddenZoom, zoomConfig(branchPath, ownerHeaders), "the branch's own admin can't see another tenant's values")
 }
 
 const hierarchyDenied = "Only consortial administrators may change an entry's parent or type"

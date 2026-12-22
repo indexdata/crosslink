@@ -52,9 +52,9 @@ func loadAncestors(ctx context.Context, queries *db.Queries, entries []Entry) (m
 // annotated lists, such as closures, with their merged view. configs holds
 // each entry's stored containers.
 //
-// If the caller may not see sensitive data on an ancestor, a protected value
-// inherited from it becomes policy.Mask. The caller must still sanitize each
-// resolved entry according to its own visibility.
+// Ancestors whose sensitive data the caller may not see are sanitized before
+// the merge. The caller must still sanitize each resolved entry according to
+// its own visibility.
 func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, authData *auth.AuthData, entries []Entry, configs []storedconfig.Configs) error {
 	if a.inheritance == nil || len(entries) == 0 {
 		return nil
@@ -62,6 +62,15 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 	ancestors, err := loadAncestors(ctx, queries, entries)
 	if err != nil {
 		return err
+	}
+	for id, ancestor := range ancestors {
+		if canSeeSensitiveEntry(authData, ancestor.Tenant) {
+			continue
+		}
+		if ancestor.Configs, err = sanitizeConfigs(ancestor.Configs); err != nil {
+			return fmt.Errorf("sanitize ancestor entry %s: %w", id, err)
+		}
+		ancestors[id] = ancestor
 	}
 	closurePolicy, inheritClosures := a.inheritance.List(policy.ListClosures)
 	var ancestorClosures map[uuid.UUID][]Closure
@@ -88,7 +97,6 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 			chain = append(chain, policy.Level{
 				Type:    ancestor.Type,
 				Configs: ancestor.Configs,
-				Redact:  !canSeeSensitiveEntry(authData, ancestor.Tenant),
 			})
 			if inheritClosures {
 				closures = append(closures, ancestorClosures[ancestor.ID])
@@ -109,6 +117,28 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 		}
 	}
 	return nil
+}
+
+// sanitizeConfigs returns an ancestor's stored containers with their protected
+// fields hidden. The result also holds other Entry properties, which Resolve
+// ignores on ancestors.
+func sanitizeConfigs(configs storedconfig.Configs) (storedconfig.Configs, error) {
+	var entry Entry
+	if err := applyConfigs(&entry, configs); err != nil {
+		return nil, err
+	}
+	if err := sanitizeEntry(&entry); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return nil, err
+	}
+	var sanitized storedconfig.Configs
+	if err := json.Unmarshal(data, &sanitized); err != nil {
+		return nil, err
+	}
+	return sanitized, nil
 }
 
 // loadClosures loads the closures stored on the ancestors, keyed by entry,

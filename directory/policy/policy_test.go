@@ -345,25 +345,6 @@ func TestResolveOffValuesAfterResolution(t *testing.T) {
 	}
 }
 
-func TestResolveProtectedValues(t *testing.T) {
-	p := loadPolicy(t)
-	redacted := level(policy.TypeInstitution, `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": "secret"}}`)
-	redacted.Redact = true
-	require.Equal(t, map[string]any{"address": policy.Mask, "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
-		resolve(t, p, level(policy.TypeBranch, `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as the mask")
-
-	empty := level(policy.TypeInstitution, `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": ""}}`)
-	empty.Redact = true
-	require.Equal(t, map[string]any{"address": policy.Mask, "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
-		resolve(t, p, level(policy.TypeBranch, `{}`), empty)["lmsConfig"], "a hidden empty value is masked too")
-
-	unset := level(policy.TypeInstitution, `{"lmsConfig": {"vendor": "Horizon"}}`)
-	unset.Redact = true
-	branch := level(policy.TypeBranch, `{"lmsConfig": {"toAgency": "BR"}}`)
-	require.Equal(t, map[string]any{"toAgency": "BR"}, resolve(t, p, branch, unset)["lmsConfig"],
-		"redaction does not change which entry supplies a merge unit")
-}
-
 func TestCheckWrite(t *testing.T) {
 	p := loadPolicy(t)
 	parse := func(document string) map[string]json.RawMessage {
