@@ -198,7 +198,8 @@ SELECT
     req_peer.name AS requester_name,
     sup_peer.name AS supplier_name,
     pick_peer.name AS supplier_pick_location_name,
-    pick_peer.custom_data -> 'addresses' AS supplier_pick_location_addresses
+    pick_peer.custom_data -> 'addresses' AS supplier_pick_location_addresses,
+    sup_peer.custom_data -> 'addresses' AS supplier_addresses
 FROM patron_request pr
 LEFT JOIN LATERAL (
     SELECT COUNT(*) AS unread_notifications_count

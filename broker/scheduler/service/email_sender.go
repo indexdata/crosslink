@@ -125,13 +125,17 @@ func (s *EmailSenderService) generateAndEmailPullslip(ctx common.ExtendedContext
 		return events.NewErrorResult("invalid email template", err.Error())
 	}
 
-	prs, fullCount, err := s.prRepo.ListPatronRequests(ctx, pr_db.ListPatronRequestsParams{Limit: MAX_RECORDS_PER_EMAIL, Offset: 0}, pgcql)
+	views, fullCount, err := s.prRepo.ListPatronRequestsSearchView(ctx, pr_db.ListPatronRequestsParams{Limit: MAX_RECORDS_PER_EMAIL, Offset: 0}, pgcql)
 	if err != nil {
 		return events.NewErrorResult("did not select data for processing", err.Error())
 	}
 	if fullCount > int64(MAX_RECORDS_PER_EMAIL) {
 		ctx.Logger().Warn("email batch truncated: selector matched more records than the per-email limit",
 			"matched", fullCount, "limit", MAX_RECORDS_PER_EMAIL)
+	}
+	prs := make([]pr_db.PatronRequest, 0, len(views))
+	for _, view := range views {
+		prs = append(prs, pr_db.PatronRequestForSlip(view))
 	}
 	if len(prs) == 0 && !emailData.SendEmpty {
 		return events.EventStatusSuccess, &events.EventResult{CommonEventData: events.CommonEventData{Note: "no patron requests matched the selector"}}

@@ -43,7 +43,6 @@ const BrokerInfoStatus = iso18626.TypeStatusExpectToSupply
 var brokerSymbol = utils.GetEnv("BROKER_SYMBOL", "ISIL:BROKER")
 var appendSupplierInfo, _ = common.GetDeprecatedEnvBool("SUPPLIER_INFO", true, "use illConfig.includeSupplierInfo in the supplier directory entry instead")
 var appendRequestingAgencyInfo, _ = common.GetDeprecatedEnvBool("REQ_AGENCY_INFO", true, "use illConfig.includeRequestingAgencyInfo in the requester directory entry instead")
-var appendReturnInfo, _ = common.GetDeprecatedEnvBool("RETURN_INFO", true, "use illConfig.includeReturnInfo in the supplier directory entry instead")
 var vendorNote, _ = common.GetDeprecatedEnvBool("VENDOR_NOTE", true, "use illConfig.includeVendorNote in the requester directory entry instead")
 
 type Iso18626Client struct {
@@ -520,7 +519,7 @@ func getPeerInfo(peer *ill_db.Peer, symbol string) (string, iso18626.TypeAgencyI
 	name := peer.Name
 	agencyId := iso18626.TypeAgencyId{}
 	if symbol != "" {
-		name = fmt.Sprintf("%v (%v)", peer.Name, symbol)
+		name = common.PeerNameWithSymbol(peer.Name, symbol)
 		agencyType, agencyValue := common.SplitSymbolLenient(symbol)
 		agencyId.AgencyIdType = iso18626.TypeSchemeValuePair{Text: agencyType}
 		agencyId.AgencyIdValue = agencyValue
@@ -671,7 +670,7 @@ func createSupplyingAgencyMessage(trCtx transactionContext, target *messageTarge
 		sam.DeliveryInfo.DateSent = utils.XSDDateTime{Time: time.Now()}
 	}
 
-	includeReturnInfo := target.peer != nil && common.IllConfigBool(target.peer.CustomData, appendReturnInfo, func(c dirapi.IllConfig) *bool { return c.IncludeReturnInfo })
+	includeReturnInfo := target.peer != nil && common.IncludeReturnInfo(target.peer.CustomData)
 	if target.status == iso18626.TypeStatusLoaned && sam.MessageInfo.ReasonForMessage != iso18626.TypeReasonForMessageRenewResponse && includeReturnInfo {
 		name, agencyId, address, _ := getPeerInfo(target.peer, target.supplier.SupplierSymbol)
 		populateReturnAddress(message, name, agencyId, address)

@@ -2217,6 +2217,17 @@ func (a *PatronRequestActionService) shipLenderRequest(ctx common.ExtendedContex
 			return actionExecutionResult{status: status, result: result, pr: pr}
 		}
 	}
+	// Adding an item can change the pick location. Resolve the return address
+	// before checkout so a failed read leaves the item available.
+	var returnInfo *iso18626.ReturnInfo
+	if common.IncludeReturnInfo(entry) {
+		a.refreshPickLocation(ctx, pr)
+		view, err := a.prRepo.GetPatronRequestSearchView(ctx, pr.ID)
+		if err != nil {
+			return loanActionError(ctx, pr, fmt.Errorf("read return address: %w", err))
+		}
+		returnInfo = view.LoanReturnInfo()
+	}
 	userId := lmsAdapter.InstitutionalPatron(pr.RequesterSymbol.String)
 	externalReferenceValue := ""
 
@@ -2296,14 +2307,18 @@ func (a *PatronRequestActionService) shipLenderRequest(ctx common.ExtendedContex
 	} else {
 		note = params.Note + "\n" + encodeItemsNote(items)
 	}
-	sendStatus, sendResult, sendErr := a.messageSender.sendSupplyingAgencyMessage(ctx, parentEventID, pr,
+	sendStatus, sendResult, sendErr := a.messageSender.sendSupplyingAgencyMessageWithReturnInfo(ctx, parentEventID, pr,
 		iso18626.MessageInfo{
 			ReasonForMessage: iso18626.TypeReasonForMessageStatusChange,
 			Note:             note,
 		},
 		iso18626.StatusInfo{Status: iso18626.TypeStatusLoaned, DueDate: isoLoanDate(pr.DueAt)},
-		nil)
-	setSupplierMessageFromIllSend(sendResult, &pr)
+		nil, returnInfo)
+	// Saving a failed message could leave a stale address on the slip
+	// if the pick location changes before the next attempt.
+	if sendErr == nil && sendStatus == events.EventStatusSuccess {
+		setSupplierMessageFromIllSend(sendResult, &pr)
+	}
 	execution := actionResultFromIllSend(ctx, sendStatus, sendResult, sendErr, pr)
 	if dueDateResolution != nil {
 		if execution.result.CustomData == nil {
@@ -2545,6 +2560,13 @@ func (a *PatronRequestActionService) createAndSendEmail(ctx common.ExtendedConte
 			return &templateRenderError{templateID: template.ID, label: label, audience: audience, part: contentErr.Part, err: contentErr.Err}
 		}
 		return fmt.Errorf("validate email template %q (label %q, audience %s): %w", template.ID, label, audience, err)
+	}
+	if pr_db.SlipNeedsReturnInfo(pr) {
+		view, err := a.prRepo.GetPatronRequestSearchView(ctx, pr.ID)
+		if err != nil {
+			return fmt.Errorf("load email return address: %w", err)
+		}
+		pr.IllResponse.ReturnInfo = view.LoanReturnInfo()
 	}
 	data := email.GetPullSlipData(pr, notes, conditions, "")
 	var body string

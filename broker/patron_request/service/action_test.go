@@ -4783,6 +4783,38 @@ func TestCreateAndSendEmail(t *testing.T) {
 	}
 }
 
+func TestCreateAndSendEmailReadsMissingReturnInfoOnLendingRequests(t *testing.T) {
+	stored := iso18626.SupplyingAgencyMessage{ReturnInfo: &iso18626.ReturnInfo{Name: "Stored"}}
+	for _, tc := range []struct {
+		name     string
+		pr       pr_db.PatronRequest
+		readsRow bool
+	}{
+		{"lending without returnInfo", pr_db.PatronRequest{ID: "pr", Side: SideLending}, true},
+		{"lending with returnInfo", pr_db.PatronRequest{ID: "pr", Side: SideLending, IllResponse: stored}, false},
+		{"borrowing", pr_db.PatronRequest{ID: "pr", Side: SideBorrowing}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := new(MockPrRepo)
+			repo.On("GetTemplateByPurposeAudienceLabelAndOwner", mock.Anything).Return(pr_db.Template{
+				Body: "Return to {{.ReturnName}}", Subject: getDbText("Your request"),
+			}, nil)
+			repo.On("GetPatronRequestSearchView", "pr").Return(pr_db.PatronRequestSearchView{}, errors.New("view unavailable"))
+			sender := new(EmailSenderMock)
+			sender.On("SendEmail", "from@example.com").Return(nil)
+			err := newActionServiceWithEmail(repo, sender).createAndSendEmail(appCtx, tc.pr, "ISIL:SUP", "from@example.com",
+				[]string{"to@example.com"}, "label", proapi.ModelActionParamsSendToStaff)
+			if tc.readsRow {
+				require.ErrorContains(t, err, "view unavailable")
+				sender.AssertNotCalled(t, "SendEmail", mock.Anything)
+				return
+			}
+			require.NoError(t, err)
+			repo.AssertNotCalled(t, "GetPatronRequestSearchView", mock.Anything)
+		})
+	}
+}
+
 func TestCreateAndSendEmail_MissingDatabaseTemplateUsesStateModelDefault(t *testing.T) {
 	prRepo := new(MockPrRepo)
 	prRepo.On("GetTemplateByPurposeAudienceLabelAndOwner", mock.Anything).Return(pr_db.Template{}, pgx.ErrNoRows)
@@ -5807,6 +5839,17 @@ func (r *MockPrRepo) GetPatronRequestById(ctx common.ExtendedContext, id string)
 		return r.savedPr, nil
 	}
 	return pr_db.PatronRequest{}, errors.New("db error")
+}
+
+// GetPatronRequestSearchView returns a view with only the ID unless the test sets one up.
+func (r *MockPrRepo) GetPatronRequestSearchView(ctx common.ExtendedContext, id string) (pr_db.PatronRequestSearchView, error) {
+	for _, call := range r.ExpectedCalls {
+		if call.Method == "GetPatronRequestSearchView" {
+			args := r.Called(id)
+			return args.Get(0).(pr_db.PatronRequestSearchView), args.Error(1)
+		}
+	}
+	return pr_db.PatronRequestSearchView{ID: id}, nil
 }
 
 func (r *MockPrRepo) GetPatronRequestByIdForUpdate(ctx common.ExtendedContext, id string) (pr_db.PatronRequest, error) {

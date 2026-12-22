@@ -104,6 +104,18 @@ func (a *PatronRequestActionService) pickLocationAcceptsCode(ctx common.Extended
 	return entry == nil || *entry.Id == id, nil
 }
 
+// Refresh by Directory ID because branches may lack a symbol.
+// If the lookup fails, the search view can still use cached data.
+func (a *PatronRequestActionService) refreshPickLocation(ctx common.ExtendedContext, pr pr_db.PatronRequest) {
+	if !pr.SupplierPickLocationID.Valid {
+		return
+	}
+	id := uuid.UUID(pr.SupplierPickLocationID.Bytes)
+	if _, _, err := a.illRepo.GetCachedPeerByDirectoryEntryID(ctx, id, a.directoryLookupAdapter); err != nil {
+		ctx.Logger().Warn("using the cached pick location after refresh failure", "pickLocationId", id, "error", err)
+	}
+}
+
 // Reassignment can proceed without the previous entry's name.
 func (a *PatronRequestActionService) pickLocationRef(ctx common.ExtendedContext, id uuid.UUID) events.PickLocationRef {
 	ref := events.PickLocationRef{ID: id}
