@@ -1069,3 +1069,24 @@ func TestFilterAndSortProportional(t *testing.T) {
 	}
 	assert.Less(t, adapter.CompareSuppliers(adapter.Supplier{Symbol: "A", LoadBalancingScore: 1}, adapter.Supplier{Symbol: "B", LoadBalancingScore: 1}, dirapi.LoadBalancingPolicyProportional), 0)
 }
+
+func TestLookupPickLocationCode(t *testing.T) {
+	var cql string
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cql = r.URL.Query().Get("cql")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"items":[{"id":"11111111-1111-4111-8111-111111111111","name":"Branch","lmsConfig":{"pickLocationCodes":["A*\"1"]}}]}`))
+	})
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	ad := createDirectoryAdapter(server.URL)
+	entries, _, err := ad.Lookup(createLookupCtx(), adapter.DirectoryLookupParams{Symbols: []string{"ISIL:SUP1"}, PickLocationCode: `A*"1`})
+
+	assert.NoError(t, err)
+	assert.Equal(t, `(symbol any "ISIL:SUP1" or parentSymbol any "ISIL:SUP1") and pickLocationCode=="A\*\"1"`, cql)
+	if assert.Len(t, entries, 1, "an entry without symbols is kept") {
+		assert.Equal(t, "Branch", entries[0].Name)
+		assert.Empty(t, entries[0].Symbols)
+	}
+}

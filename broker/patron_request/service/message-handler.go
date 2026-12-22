@@ -34,6 +34,7 @@ type PatronRequestMessageHandler struct {
 	eventBus             events.EventBus
 	actionMappingService ActionMappingService
 	autoActionRunner     AutoActionRunner
+	pickLocationResolver PickLocationResolver
 }
 
 type AutoActionRunner interface {
@@ -52,6 +53,28 @@ func CreatePatronRequestMessageHandler(prRepo pr_db.PrRepo, eventRepo events.Eve
 
 func (m *PatronRequestMessageHandler) SetAutoActionRunner(autoActionRunner AutoActionRunner) {
 	m.autoActionRunner = autoActionRunner
+}
+
+// SetPickLocationResolver enables pick location lookup for incoming requests.
+func (m *PatronRequestMessageHandler) SetPickLocationResolver(pickLocationResolver PickLocationResolver) {
+	m.pickLocationResolver = pickLocationResolver
+}
+
+// A failed pick location lookup must not block an incoming request.
+func (m *PatronRequestMessageHandler) receivedPickLocation(ctx common.ExtendedContext, request iso18626.Request, supplierSymbol string) pgtype.UUID {
+	location, _ := requestHoldingsLocation(request)
+	if location == "" || m.pickLocationResolver == nil {
+		return pgtype.UUID{}
+	}
+	entry, err := m.pickLocationResolver.LookupPickLocation(ctx, supplierSymbol, location)
+	if err != nil {
+		ctx.Logger().Warn("creating request without a pick location after lookup failure", "location", location, "error", err)
+		return pgtype.UUID{}
+	}
+	if entry == nil {
+		ctx.Logger().Debug("location has no pick location in the Directory", "location", location, "supplierSymbol", supplierSymbol)
+	}
+	return pickLocationID(entry)
 }
 
 func (m *PatronRequestMessageHandler) runAutoActionsOnStateEntry(ctx common.ExtendedContext, pr pr_db.PatronRequest, parentEventID *string, user string) error {
@@ -497,21 +520,23 @@ func (m *PatronRequestMessageHandler) handleRequestMessageWithPeer(ctx common.Ex
 	if recipientPeer != nil {
 		supplierPatronPattern = common.IllConfigString(recipientPeer.CustomData, supplierPatronPattern, func(c dirapi.IllConfig) *string { return c.SupplierPatronPattern })
 	}
+	pickLocation := m.receivedPickLocation(ctx, request, supplierSymbol)
 	pr, err := CreateLendingRequest(ctx, m.prRepo, pr_db.PatronRequest{
-		ID:              uuid.NewString(),
-		CreatedAt:       pgtype.Timestamp{Valid: true, Time: time.Now()},
-		State:           lenderInitialState,
-		Side:            SideLending,
-		Patron:          getDbText(fmt.Sprintf(supplierPatronPattern, request.Header.SupplyingAgencyId.AgencyIdValue)),
-		RequesterSymbol: getDbText(requesterSymbol),
-		IllRequest:      request,
-		SupplierSymbol:  getDbText(supplierSymbol),
-		RequesterReqID:  getDbText(raRequestId),
-		Language:        pr_db.LANGUAGE,
-		Items:           []pr_db.PrItem{},
-		TerminalState:   false,
-		NeedsAttention:  true,
-		StateModel:      stateModelName,
+		ID:                     uuid.NewString(),
+		CreatedAt:              pgtype.Timestamp{Valid: true, Time: time.Now()},
+		State:                  lenderInitialState,
+		Side:                   SideLending,
+		Patron:                 getDbText(fmt.Sprintf(supplierPatronPattern, request.Header.SupplyingAgencyId.AgencyIdValue)),
+		RequesterSymbol:        getDbText(requesterSymbol),
+		IllRequest:             request,
+		SupplierSymbol:         getDbText(supplierSymbol),
+		RequesterReqID:         getDbText(raRequestId),
+		Language:               pr_db.LANGUAGE,
+		Items:                  []pr_db.PrItem{},
+		TerminalState:          false,
+		NeedsAttention:         true,
+		StateModel:             stateModelName,
+		SupplierPickLocationID: pickLocation,
 	})
 	if err != nil {
 		status, response, handleErr := createRequestResponse(request, iso18626.TypeMessageStatusERROR, &iso18626.ErrorData{

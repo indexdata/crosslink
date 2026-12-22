@@ -931,9 +931,12 @@ CrossLink delivery uses the same fields. Transparent local fulfillment
 the LMS adapter. It requires a selected local supplier belonging to the borrowing
 request and preserves the original request's bibliographic identifier.
 Catalog parsing or availability lookup without a holdings policy does not select
-an item ID. The selected holding's call number, when available, is persisted
-with its item ID and sent in `supplierInfo.callNumber`. Both fields are cleared
-when a new availability lookup invalidates the previous selection.
+an item ID. The broker keeps the holding's call number, location and shelving
+location even when no item ID is selected. The request sent to the supplier
+carries the call number in the first `supplierInfo` entry's `callNumber`, and
+the two locations in its `summaryHoldings` as `Location: MAIN | Shelving: Stacks`.
+Either part is left out when it has no value. All four fields are cleared when
+a new availability lookup invalidates the previous selection.
 
 `bibRecordId` is a read-only shared-index ID (VuFind UUID or Trove ANBD record ID),
 derived from `illRequest`: `bibliographicInfo.supplierUniqueRecordId` for borrowing,
@@ -966,8 +969,9 @@ Loan automatically attaches the selected copy as a volume before proceeding to
 `WILL_SUPPLY`. The volume uses the selected item ID as its barcode, the request
 title, and the supplied call number; it has no LMS reservation. Existing volumes
 are preserved on retries so staff can add or replace copies. Without a selected
-copy, the workflow continues without an automatically attached volume. Location
-fields are not carried by this mapping. CopyOrLoan retains its deferred item
+copy, the workflow continues without an automatically attached volume. An
+attached volume takes its location and shelving location from the request's
+`summaryHoldings`. CopyOrLoan retains its deferred item
 attachment at shipping; Copy does not attach a loan volume.
 
 For both NCIP versions, `requestItemRequestScopeType` controls identifier selection:
@@ -996,3 +1000,20 @@ Cancellation in `auto` uses the saved request ID and omits the optional NCIP sco
 `supplierUniqueRecordId` as a bibliographic ID. Integrations that put item IDs in
 that field must retain an explicit `Item` setting or move the item ID into
 `supplierInfo.bibliographicRecordId`. The scope is not inferred from ID contents.
+
+## Supplier pick location
+
+On a lending request, the read-only `supplierPickLocationId` is the Directory
+UUID of the institution or branch where staff retrieve the item. To use it,
+list each entry's ILS location codes in `lmsConfig.pickLocationCodes` (see
+[Pick location codes](../directory/README.md#pick-location-codes)). The broker
+matches a code exactly, including case, after trimming surrounding whitespace.
+
+When a request arrives, the broker looks for its `summaryHoldings` location
+among the codes of the entry the request is addressed to and that entry's
+branches. After that, only the first item added to a request can change the
+pick location. An unmapped code never blocks receiving or filling a request.
+
+`add-item` refuses a later item whose code belongs to a different entry. To
+move a request to another branch, remove all its items and add one with a
+`location` code that belongs to the new branch.

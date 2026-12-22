@@ -130,16 +130,20 @@ func (a *PatronRequestActionService) recordItemLmsStatus(ctx common.ExtendedCont
 	return nil
 }
 
-// Item edits clear the displayed shipment date atomically; shipping recalculates it.
-func (a *PatronRequestActionService) editSupplierItems(ctx common.ExtendedContext, pr pr_db.PatronRequest, edit func(pr_db.PrRepo) error) (pr_db.PatronRequest, error) {
+// editSupplierItems runs an item edit and stores pickLocation on the request
+// in one transaction, so the items and the pick location cannot disagree.
+// A caller that is not changing the pick location passes the current one.
+// Any item edit also clears the due date, which shipping recalculates.
+func (a *PatronRequestActionService) editSupplierItems(ctx common.ExtendedContext, pr pr_db.PatronRequest, pickLocation pgtype.UUID, edit func(pr_db.PrRepo) error) (pr_db.PatronRequest, error) {
 	updated := pr
 	err := a.prRepo.WithTxFunc(ctx, func(repo pr_db.PrRepo) error {
 		if err := edit(repo); err != nil {
 			return err
 		}
-		if !pr.DueAt.Valid && pr.IllResponse.StatusInfo.DueDate == nil {
+		if !pr.DueAt.Valid && pr.IllResponse.StatusInfo.DueDate == nil && pr.SupplierPickLocationID == pickLocation {
 			return nil
 		}
+		updated.SupplierPickLocationID = pickLocation
 		updated.DueAt = pgtype.Timestamptz{}
 		updated.IllResponse.StatusInfo.DueDate = nil
 		var err error

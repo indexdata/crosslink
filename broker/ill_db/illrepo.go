@@ -52,6 +52,7 @@ type IllRepo interface {
 	GetLocatedSupplierByPeerId(ctx common.ExtendedContext, peerId string) ([]LocatedSupplier, error)
 	GetIllTransactionByRequesterId(ctx common.ExtendedContext, peerId pgtype.Text) ([]IllTransaction, error)
 	GetCachedPeerByDirectoryEntryID(ctx common.ExtendedContext, id uuid.UUID, directoryAdapter adapter.DirectoryLookupAdapter) (Peer, string, error)
+	CacheDirectoryEntry(ctx common.ExtendedContext, entry adapter.DirectoryEntry) (Peer, error)
 	GetCachedPeersBySymbols(ctx common.ExtendedContext, symbols []string, directoryAdapter adapter.DirectoryLookupAdapter) ([]Peer, string, error)
 	SaveSymbol(ctx common.ExtendedContext, params SaveSymbolParams) (Symbol, error)
 	DeleteSymbolByPeerId(ctx common.ExtendedContext, peerId string) error
@@ -377,24 +378,46 @@ func (r *PgIllRepo) GetCachedPeerByDirectoryEntryID(ctx common.ExtendedContext, 
 	if len(matches) != 1 {
 		return Peer{}, query, fmt.Errorf("directory entry %s: expected one entry, found %d", id, len(matches))
 	}
-	entry := matches[0]
-	if !found {
-		peer, err = r.createNewPeer(ctx, entry)
-	} else {
-		// Direct lookups omit child entries, so retain the cached branch relationships.
-		branches, branchErr := r.GetBranchSymbolsByPeerId(ctx, peer.ID)
-		if branchErr != nil {
-			return Peer{}, query, branchErr
-		}
-		for _, branch := range branches {
-			entry.BranchSymbols = append(entry.BranchSymbols, branch.SymbolValue)
-		}
-		err = r.WithTxFunc(ctx, func(txRepo IllRepo) error {
-			peer, err = txRepo.(*PgIllRepo).updateExistingPeer(ctx, peer, entry)
-			return err
-		})
-	}
+	peer, err = r.storeDirectoryEntry(ctx, peer, found, matches[0])
 	return peer, query, err
+}
+
+// CacheDirectoryEntry caches a Directory entry the caller has already fetched,
+// without asking the Directory again. Like GetCachedPeerByDirectoryEntryID, it
+// returns a cached peer unchanged unless that peer is due for a refresh.
+func (r *PgIllRepo) CacheDirectoryEntry(ctx common.ExtendedContext, entry adapter.DirectoryEntry) (Peer, error) {
+	if entry.CustomData.Id == nil {
+		return Peer{}, errors.New("directory entry has no id")
+	}
+	row, err := r.queries.GetPeerByDirectoryEntryId(ctx, r.GetConnOrTx(), entry.CustomData.Id.String())
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Peer{}, err
+	}
+	found := err == nil
+	if found && !peerNeedsRefresh(row.Peer) {
+		return row.Peer, nil
+	}
+	return r.storeDirectoryEntry(ctx, row.Peer, found, entry)
+}
+
+// storeDirectoryEntry creates a peer for the entry or, when found is set, refreshes peer from it.
+func (r *PgIllRepo) storeDirectoryEntry(ctx common.ExtendedContext, peer Peer, found bool, entry adapter.DirectoryEntry) (Peer, error) {
+	if !found {
+		return r.createNewPeer(ctx, entry)
+	}
+	// The entry was looked up without its child entries, so retain the cached branch relationships.
+	branches, err := r.GetBranchSymbolsByPeerId(ctx, peer.ID)
+	if err != nil {
+		return Peer{}, err
+	}
+	for _, branch := range branches {
+		entry.BranchSymbols = append(entry.BranchSymbols, branch.SymbolValue)
+	}
+	err = r.WithTxFunc(ctx, func(txRepo IllRepo) error {
+		peer, err = txRepo.(*PgIllRepo).updateExistingPeer(ctx, peer, entry)
+		return err
+	})
+	return peer, err
 }
 
 func peerNeedsRefresh(peer Peer) bool {
