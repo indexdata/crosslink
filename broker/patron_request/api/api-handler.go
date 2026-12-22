@@ -24,6 +24,7 @@ import (
 	prservice "github.com/indexdata/crosslink/broker/patron_request/service"
 	psservice "github.com/indexdata/crosslink/broker/pullslip/service"
 	"github.com/indexdata/crosslink/broker/tenant"
+	dirapi "github.com/indexdata/crosslink/directory/api"
 	"github.com/indexdata/crosslink/iso18626"
 	"github.com/indexdata/go-utils/utils"
 	"github.com/jackc/pgerrcode"
@@ -1513,12 +1514,16 @@ func toApiPatronRequest(r *http.Request, request pr_db.PatronRequestSearchView) 
 		InternalNote:              toString(request.InternalNote),
 		RequesterName:             toString(request.RequesterName),
 		SupplierName:              toString(request.SupplierName),
+		PickLocationName:          toString(request.SupplierPickLocationName),
 		NextReqId:                 toString(request.NextReqID),
 		PrevReqId:                 toString(request.PrevReqID),
 		RetryBibInfo:              request.RetryBibInfo,
 	}
 	if request.UpdatedAt.Valid {
 		pr.UpdatedAt = &request.UpdatedAt.Time
+	}
+	if address := common.DirectoryPickAddressText(dirapi.Entry{Addresses: &request.SupplierPickLocationAddresses}); address != "" {
+		pr.PickLocationAddress = &address
 	}
 	if request.IllResponse.StatusInfo.Status != "" { // If there is status that mean that message is not empty
 		pr.IllResponse = &request.IllResponse
