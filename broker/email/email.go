@@ -230,6 +230,7 @@ type PullSlipData struct {
 	Author             string         `description:"Author of the requested item"`
 	AuthorOfComponent  string         `description:"Author of the requested component, such as an article or chapter"`
 	DueDate            string         `description:"Date by which the item must be returned"`
+	ReturnName         string         `description:"Name of the library to which the item must be returned"`
 	ReturnAddress      string         `description:"Address to which the item must be returned"`
 	BarcodeBase64      string         `description:"Base64-encoded barcode image"`
 	ServiceType        string         `description:"Requested ISO 18626 service type"`
@@ -341,8 +342,17 @@ func GetPullSlipData(pr pr_db.PatronRequest, notes []pr_db.Notification, conditi
 	if pr.DueAt.Valid {
 		data.DueDate = pr.DueAt.Time.Format(DATE_LAYOUT)
 	}
-	if pr.IllResponse.ReturnInfo != nil && pr.IllResponse.ReturnInfo.PhysicalAddress != nil {
-		data.ReturnAddress = common.FormatPhysicalAddress(pr.IllResponse.ReturnInfo.PhysicalAddress)
+	if len(pr.Items) == 0 && pr.Side == pr_db.SideLending && len(pr.IllRequest.SupplierInfo) > 0 {
+		// Skip borrowing requests because the requester may have chosen the copy.
+		copyInfo := pr.IllRequest.SupplierInfo[0]
+		data.CallNumber = copyInfo.CallNumber
+		data.Location, data.ShelvingLocation = common.ParseSummaryHoldings(copyInfo.SummaryHoldings)
+	}
+	if returnInfo := pr.IllResponse.ReturnInfo; returnInfo != nil {
+		data.ReturnName = returnInfo.Name
+		if returnInfo.PhysicalAddress != nil {
+			data.ReturnAddress = common.FormatPhysicalAddress(returnInfo.PhysicalAddress)
+		}
 	}
 	if service := pr.IllRequest.ServiceInfo; service != nil {
 		if service.NeedBeforeDate != nil && !service.NeedBeforeDate.IsZero() {

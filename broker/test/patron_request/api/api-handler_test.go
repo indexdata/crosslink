@@ -543,6 +543,9 @@ func TestActionsToCompleteState(t *testing.T) {
 	supPeer := apptest.CreatePeerWithModeAndVendor(t, illRepo, supplierSymbol, adapter.MOCK_PEER_URL, app.BROKER_MODE, dirapi.CrossLink,
 		dirapi.Entry{
 			LmsConfig: lmsConfig,
+			Addresses: &[]dirapi.Address{{Type: dirapi.AddressTypeShipping, AddressComponents: &[]dirapi.AddressComponent{
+				{Type: dirapi.AddressComponentTypeThoroughfare, Value: "1 Main Street"},
+			}}},
 		}, supplierSymbol)
 	assert.NotNil(t, supPeer)
 
@@ -681,6 +684,18 @@ func TestActionsToCompleteState(t *testing.T) {
 		respBytes = httpRequest(t, "GET", requesterPrPath+"/actions"+queryParams, []byte{}, 200)
 		return strings.Contains(string(respBytes), "\"name\":\""+string(prservice.BorrowerActionReceive)+"\"")
 	})
+
+	// Both sides store the same return name and address.
+	readSearchView := func(path string) pr_db.PatronRequestSearchView {
+		view, err := prRepo.GetPatronRequestSearchView(common.CreateExtCtxWithArgs(context.Background(), nil), path[strings.LastIndex(path, "/")+1:])
+		require.NoError(t, err)
+		return view
+	}
+	supplierView := readSearchView(supplierPrPath)
+	require.NotNil(t, supplierView.IllResponse.ReturnInfo)
+	assert.Equal(t, "1 Main Street", supplierView.IllResponse.ReturnInfo.PhysicalAddress.Line1)
+	assert.Equal(t, supplierView.LoanReturnInfo(), supplierView.IllResponse.ReturnInfo)
+	assert.Equal(t, supplierView.IllResponse.ReturnInfo, readSearchView(requesterPrPath).IllResponse.ReturnInfo)
 
 	// Receive
 	action = proapi.ExecuteAction{

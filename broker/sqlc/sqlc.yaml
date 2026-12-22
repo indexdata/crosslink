@@ -134,6 +134,11 @@ sql:
               import: "github.com/indexdata/crosslink/directory/api"
               type: "Address"
               slice: true
+          - column: "patron_request_search_view.supplier_addresses"
+            go_type:
+              import: "github.com/indexdata/crosslink/directory/api"
+              type: "Address"
+              slice: true
           - column: "notification.side"
             go_type:
               type: "PatronRequestSide"

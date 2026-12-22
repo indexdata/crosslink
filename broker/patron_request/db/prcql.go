@@ -362,6 +362,7 @@ func (q *Queries) ListPatronRequestsCql(ctx context.Context, db DBTX, arg ListPa
 			&i.PatronRequestSearchView.SupplierName,
 			&i.PatronRequestSearchView.SupplierPickLocationName,
 			&i.PatronRequestSearchView.SupplierPickLocationAddresses,
+			&i.PatronRequestSearchView.SupplierAddresses,
 			&i.FullCount,
 		); err != nil {
 			return nil, nil, err

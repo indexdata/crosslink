@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/indexdata/crosslink/broker/common"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/iso18626"
 	"github.com/indexdata/go-utils/utils"
@@ -507,7 +508,7 @@ func TestGetPullSlipData_PopulatesAllAvailableFields(t *testing.T) {
 		},
 		IllResponse: iso18626.SupplyingAgencyMessage{
 			StatusInfo: iso18626.StatusInfo{DueDate: &dueDate},
-			ReturnInfo: &iso18626.ReturnInfo{PhysicalAddress: &iso18626.PhysicalAddress{
+			ReturnInfo: &iso18626.ReturnInfo{Name: "Return Library", PhysicalAddress: &iso18626.PhysicalAddress{
 				Line1:    "Return Room",
 				Line2:    "Shelf B",
 				Locality: "Riga",
@@ -538,6 +539,7 @@ func TestGetPullSlipData_PopulatesAllAvailableFields(t *testing.T) {
 		Author:             "Jane Doe",
 		AuthorOfComponent:  "John Contributor",
 		DueDate:            "2026-08-15",
+		ReturnName:         "Return Library",
 		ReturnAddress:      "Return Room, Shelf B, Riga, LV",
 		BarcodeBase64:      "barcode-base64",
 		ServiceType:        "Loan",
@@ -575,6 +577,27 @@ func TestGetPullSlipData_ItemsLeaveMissingOptionalFieldsEmpty(t *testing.T) {
 	}, nil, nil, "")
 
 	assert.Equal(t, []PullSlipItem{{Barcode: "item-barcode"}}, data.Items)
+}
+
+func TestGetPullSlipData_LocatedCopyWithoutItems(t *testing.T) {
+	request := iso18626.Request{SupplierInfo: []iso18626.SupplierInfo{{
+		CallNumber: "QA76", SummaryHoldings: common.FormatSummaryHoldings("MAIN", "Stacks"),
+	}}}
+	located := PullSlipData{CallNumber: "QA76", Location: "MAIN", ShelvingLocation: "Stacks"}
+	for _, tc := range []struct {
+		name  string
+		side  pr_db.PatronRequestSide
+		items []pr_db.PrItem
+		want  PullSlipData
+	}{
+		{"lending without items", pr_db.SideLending, nil, located},
+		{"lending with an item that has no location", pr_db.SideLending, []pr_db.PrItem{{Barcode: "b"}}, PullSlipData{Items: []PullSlipItem{{Barcode: "b"}}}},
+		{"borrowing without items", pr_db.SideBorrowing, nil, PullSlipData{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, GetPullSlipData(pr_db.PatronRequest{Side: tc.side, Items: tc.items, IllRequest: request}, nil, nil, ""))
+		})
+	}
 }
 
 func TestGetPullSlipData_LeavesMissingFieldsEmpty(t *testing.T) {
@@ -829,6 +852,7 @@ func TestGetTemplatePlaceholdersReturnsFieldsWithDescriptions(t *testing.T) {
 		{Placeholder: "{{.Author}}", Description: "Author of the requested item"},
 		{Placeholder: "{{.AuthorOfComponent}}", Description: "Author of the requested component, such as an article or chapter"},
 		{Placeholder: "{{.DueDate}}", Description: "Date by which the item must be returned"},
+		{Placeholder: "{{.ReturnName}}", Description: "Name of the library to which the item must be returned"},
 		{Placeholder: "{{.ReturnAddress}}", Description: "Address to which the item must be returned"},
 		{Placeholder: "{{.BarcodeBase64}}", Description: "Base64-encoded barcode image"},
 		{Placeholder: "{{.ServiceType}}", Description: "Requested ISO 18626 service type"},
