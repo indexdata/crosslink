@@ -139,11 +139,14 @@ func TestInheritanceOverridesOffValuesAndEmptyArrays(t *testing.T) {
 	response, body := jsonReq(t, http.MethodPatch, path, `{"illConfig":{"maxRequestsPerPatron":25,"defaultLoanPeriod":0,"lendersOfLastResort":[]}}`, consortialHeaders)
 	require.Equal(t, http.StatusNoContent, response.StatusCode, body)
 
-	for _, id := range []uuid.UUID{tree.institution, tree.branch} {
-		illConfig := getEntryJSON(t, entryPath(id), systemHeaders)["illConfig"].(map[string]any)
-		require.Equal(t, float64(25), illConfig["maxRequestsPerPatron"], "a local value overrides the consortium")
-		require.NotContains(t, illConfig, "defaultLoanPeriod", "0 turns the fallback off and is omitted, even below the institution")
-		require.Equal(t, []any{}, illConfig["lendersOfLastResort"], "an empty list blocks inheritance")
+	// The public caller's ancestors are sanitized before the merge, the system caller's are not.
+	for _, headers := range []map[string]string{systemHeaders, publicHeaders} {
+		for _, id := range []uuid.UUID{tree.institution, tree.branch} {
+			illConfig := getEntryJSON(t, entryPath(id), headers)["illConfig"].(map[string]any)
+			require.Equal(t, float64(25), illConfig["maxRequestsPerPatron"], "a local value overrides the consortium")
+			require.NotContains(t, illConfig, "defaultLoanPeriod", "0 turns the fallback off and is omitted, even below the institution")
+			require.Equal(t, []any{}, illConfig["lendersOfLastResort"], "an empty list blocks inheritance")
+		}
 	}
 	require.Equal(t, float64(0), getEntryJSON(t, path+"?resolve-inherit=false", systemHeaders)["illConfig"].(map[string]any)["defaultLoanPeriod"])
 
@@ -317,12 +320,28 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 	require.Equal(t, "secret", credential(ownerHeaders), "the owner sees a credential inherited within its tenant")
 	require.Equal(t, "***", credential(publicHeaders), "other callers see that a credential is set, but not what it is")
 	require.Equal(t, "***", credential(map[string]string{"X-Okapi-Tenant": "OTHER", "X-Okapi-Permissions": `["directory.institution.all"]`}))
+	mergeConfig(t, tree.institution, "lmsConfig", `{"fromAgencyAuthentication":""}`)
+	require.Equal(t, "***", credential(publicHeaders), "an empty credential is masked too")
 	storeConfig(t, tree.institution, "lmsConfig", `{"address":"https://ncip.example","fromAgency":"INST"}`)
 	require.NotContains(t, getEntryJSON(t, branchPath, publicHeaders)["lmsConfig"], "fromAgencyAuthentication", "an unset credential is not masked")
+
+	zoomConfig := func(path string, headers map[string]string) any {
+		t.Helper()
+		return getEntryJSON(t, path, headers)["catalogConfig"].(map[string]any)["zoom"]
+	}
+	const storedZoom = `{"zoom":{"address":"z3950.example:210/db","options":{"user":"u","password":"p"}}}`
+	hiddenZoom := map[string]any{"address": "z3950.example:210/db"}
+	fullZoom := map[string]any{"address": "z3950.example:210/db", "options": map[string]any{"user": "u", "password": "p"}}
+	storeConfig(t, tree.institution, "catalogConfig", storedZoom)
+	for _, path := range []string{entryPath(tree.institution), branchPath} {
+		require.Equal(t, fullZoom, zoomConfig(path, ownerHeaders))
+		require.Equal(t, hiddenZoom, zoomConfig(path, publicHeaders), "ZOOM options are left out for other callers")
+	}
 
 	other := uuid.New()
 	sqlExec(t, `INSERT INTO entries (id, name, type, parent, tenant) VALUES ($1, 'Other institution', 'Institution', $2, 'OTHER')`, other, fixtureConsortium)
 	storeConfig(t, other, "lmsConfig", `{"address":"https://other.example","fromAgency":"OTHER","fromAgencyAuthentication":"other-secret"}`)
+	storeConfig(t, other, "catalogConfig", storedZoom)
 
 	reparent := fmt.Sprintf(`{"parent":"%s"}`, other)
 	response, body := jsonReq(t, http.MethodPatch, branchPath, reparent, ownerHeaders)
@@ -339,6 +358,8 @@ func TestInheritanceProtectedValuesAndReparenting(t *testing.T) {
 	lms = getEntryJSON(t, branchPath, ownerHeaders)["lmsConfig"].(map[string]any)
 	require.Equal(t, "***", lms["address"], "the branch's own admin can't see another tenant's values")
 	require.Equal(t, "***", lms["fromAgencyAuthentication"], "the branch's own admin can't see another tenant's values")
+	require.Equal(t, fullZoom, zoomConfig(branchPath, systemHeaders))
+	require.Equal(t, hiddenZoom, zoomConfig(branchPath, ownerHeaders), "the branch's own admin can't see another tenant's values")
 }
 
 const hierarchyDenied = "Only consortial administrators may change an entry's parent or type"

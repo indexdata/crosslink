@@ -502,12 +502,13 @@ and `[]` for lists. An institution can replace an inherited
 `025_inheritance_off_values` before deploying; its down migration converts these
 values back to null.
 
-`lmsConfig.address` and `lmsConfig.fromAgencyAuthentication` are protected.
-Branches inherit them like the rest of the NCIP connection, even from an
-institution in another tenant. To see either value, callers need access to
-sensitive fields on both the requested entry and the entry that stores it.
-Otherwise, Directory returns `***` for set values, including empty credentials.
-Unset fields stay unset. Directory rejects writes of `***` to either field.
+Fields tagged `protected` in `api.yaml` can hold credentials. Branches inherit
+them like other fields, even from an institution in another tenant. To see a
+protected value, callers need access to sensitive fields on both the requested
+entry and the entry that stores it. Otherwise, Directory returns `***` for a
+string that is set, including an empty credential, and leaves out a map, such as
+the ZOOM options. Unset fields stay unset. Directory rejects writes of `***` to a
+protected string.
 
 The broker serves Directory entries from its peer cache, so a parent change
 reaches ILL processing after the cache refreshes. Host-profile defaults still
