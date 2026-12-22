@@ -72,7 +72,7 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 	}
 	for i := range entries {
 		entry := &entries[i]
-		chain := []policy.Level{{Tenant: entry.Tenant, Configs: configs[i]}}
+		chain := []policy.Level{{Configs: configs[i]}}
 		if entry.Type != nil {
 			chain[0].Type = string(*entry.Type)
 		}
@@ -87,7 +87,6 @@ func (a ApiImpl) resolveInheritance(ctx context.Context, queries *db.Queries, au
 			}
 			chain = append(chain, policy.Level{
 				Type:    ancestor.Type,
-				Tenant:  ancestor.Tenant,
 				Configs: ancestor.Configs,
 				Redact:  !canSeeSensitiveEntry(authData, ancestor.Tenant),
 			})

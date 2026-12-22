@@ -16,8 +16,6 @@ var maskedValue = json.RawMessage(`"` + Mask + `"`)
 type Level struct {
 	// Type is the entry type.
 	Type string
-	// Tenant is the owning tenant; nil for an unowned entry.
-	Tenant *string
 	// Configs maps a container name to its stored JSON object. A missing
 	// container means the entry stores no value for it.
 	Configs map[string]json.RawMessage
@@ -32,8 +30,7 @@ type Level struct {
 //
 // Containers without a policy are returned exactly as chain[0] stores them.
 // For each field or merge unit, the nearest entry that stores any of its
-// fields supplies all of them. A winning off value is omitted. Protected
-// values are never taken from an entry with a different tenant. Arrays with
+// fields supplies all of them. A winning off value is omitted. Arrays with
 // x-inherit-lists merge are resolved with ResolveList.
 func (p *Policy) Resolve(chain []Level) (map[string]json.RawMessage, error) {
 	if len(chain) == 0 {
@@ -141,13 +138,8 @@ func (c *Container) resolveItem(chain []Level, levels []map[string]json.RawMessa
 			if !ok {
 				continue
 			}
-			if c.Child(member).Protected {
-				if i > 0 && !sameTenant(chain[0].Tenant, chain[i].Tenant) {
-					continue
-				}
-				if chain[i].Redact && !isNull(value) {
-					value = maskedValue
-				}
+			if c.Child(member).Protected && chain[i].Redact && !isNull(value) {
+				value = maskedValue
 			}
 			merged[member] = value
 		}
@@ -250,14 +242,4 @@ func storesAny(children map[string]json.RawMessage, members []string) bool {
 		}
 	}
 	return false
-}
-
-// sameTenant treats two unowned entries as belonging to the same tenant: no
-// tenant boundary is crossed between entries that only consortial
-// administrators manage.
-func sameTenant(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }

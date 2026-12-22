@@ -2954,6 +2954,8 @@ components:
         address:
           type: string
           x-go-type-skip-optional-pointer: true
+          x-oapi-codegen-extra-tags:
+            protected: "true"
           description: Base URL of the LMS API
           x-merge-unit: ncipConnection
         fromAgency:
@@ -2966,10 +2968,9 @@ components:
           x-oapi-codegen-extra-tags:
             protected: "true"
           description: >-
-            Authentication token or credentials for the fromAgency. Never
-            inherited from an entry with a different tenant. A caller who may
-            not see it gets "***" in its place when it is set, even to an empty
-            string, and "***" is rejected on write.
+            Authentication token or credentials for the fromAgency. A caller
+            who may not see it gets "***" in its place when it is set, even to
+            an empty string, and "***" is rejected on write.
           x-merge-unit: ncipConnection
         toAgency:
           type: string
