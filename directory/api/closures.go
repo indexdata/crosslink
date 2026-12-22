@@ -7,9 +7,76 @@ import (
 	"github.com/indexdata/crosslink/directory/auth"
 	"github.com/indexdata/crosslink/directory/db"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/oapi-codegen/runtime/types"
 )
+
+// now is the clock closure validation reads; tests replace it.
+var now = time.Now
+
+// earliestZone is the westernmost time zone, UTC-12. A date is in the past only
+// once it has ended there, so a date that is still today anywhere on Earth is
+// accepted whatever the server's or the entry's time zone.
+var earliestZone = time.FixedZone("UTC-12", -12*60*60)
+
+// closureToday is today's date in earliestZone, as YYYY-MM-DD.
+func closureToday() string {
+	return now().In(earliestZone).Format(time.DateOnly)
+}
+
+func dateString(d types.Date) string {
+	return d.Format(time.DateOnly)
+}
+
+// validateClosureDates checks a closure's dates on create. It returns a message
+// for the 400 response, or "" when the dates are acceptable. Bulk import does
+// not use this: imported records may carry historical closures.
+func validateClosureDates(start, end types.Date) string {
+	today := closureToday()
+	if dateString(start) < today {
+		return "startDate must not be in the past"
+	}
+	if dateString(end) < today {
+		return "endDate must not be in the past"
+	}
+	if dateString(end) < dateString(start) {
+		return "endDate must not precede startDate"
+	}
+	return ""
+}
+
+// validateClosureUpdate checks the dates of a PATCH against the stored closure.
+// A supplied date may be in the past only if it is the stored value, so an
+// ongoing closure can still be edited and a client may send its start date back
+// unchanged.
+func validateClosureUpdate(reqStart, reqEnd *types.Date, origStart, origEnd pgtype.Timestamp) string {
+	if reqStart == nil && reqEnd == nil {
+		return ""
+	}
+	today := closureToday()
+	changedToPast := func(req *types.Date, orig pgtype.Timestamp) bool {
+		if req == nil || dateString(*req) >= today {
+			return false
+		}
+		stored := PgTimestampToDatePtr(orig)
+		return stored == nil || dateString(*stored) != dateString(*req)
+	}
+	if changedToPast(reqStart, origStart) {
+		return "startDate must not be in the past"
+	}
+	if changedToPast(reqEnd, origEnd) {
+		return "endDate must not be in the past"
+	}
+	start := PgTimestampToDatePtr(updateIfValidDate(reqStart, origStart))
+	end := PgTimestampToDatePtr(updateIfValidDate(reqEnd, origEnd))
+	if start != nil && end != nil && dateString(*end) < dateString(*start) {
+		return "endDate must not precede startDate"
+	}
+	return ""
+}
 
 func (a ApiImpl) AddClosure(ctx context.Context, request AddClosureRequestObject) (AddClosureResponseObject, error) {
 	authData := auth.GetAuthData(ctx)
@@ -17,6 +84,10 @@ func (a ApiImpl) AddClosure(ctx context.Context, request AddClosureRequestObject
 	if !authData.HasRole(auth.ConsortialAdminRole) {
 		slog.DebugContext(ctx, "permission denied")
 		return AddClosure403JSONResponse{forbidden("Access denied")}, nil
+	}
+
+	if msg := validateClosureDates(request.Body.StartDate, request.Body.EndDate); msg != "" {
+		return AddClosure400JSONResponse{badRequest(msg)}, nil
 	}
 
 	tx, err := a.pool.Begin(ctx)
@@ -151,6 +222,10 @@ func (a ApiImpl) UpdateClosure(ctx context.Context, request UpdateClosureRequest
 		return UpdateClosure404JSONResponse{notFound("Closure not found")}, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to get closure for update id=%v: %w", request.Id, err)
+	}
+
+	if msg := validateClosureUpdate(request.Body.StartDate, request.Body.EndDate, orig.StartDate, orig.EndDate); msg != "" {
+		return UpdateClosure400JSONResponse{badRequest(msg)}, nil
 	}
 
 	err = qtx.UpdateClosure(ctx, db.UpdateClosureParams{
