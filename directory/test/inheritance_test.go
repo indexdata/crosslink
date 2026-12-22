@@ -139,11 +139,14 @@ func TestInheritanceOverridesOffValuesAndEmptyArrays(t *testing.T) {
 	response, body := jsonReq(t, http.MethodPatch, path, `{"illConfig":{"maxRequestsPerPatron":25,"defaultLoanPeriod":0,"lendersOfLastResort":[]}}`, consortialHeaders)
 	require.Equal(t, http.StatusNoContent, response.StatusCode, body)
 
-	for _, id := range []uuid.UUID{tree.institution, tree.branch} {
-		illConfig := getEntryJSON(t, entryPath(id), systemHeaders)["illConfig"].(map[string]any)
-		require.Equal(t, float64(25), illConfig["maxRequestsPerPatron"], "a local value overrides the consortium")
-		require.NotContains(t, illConfig, "defaultLoanPeriod", "0 turns the fallback off and is omitted, even below the institution")
-		require.Equal(t, []any{}, illConfig["lendersOfLastResort"], "an empty list blocks inheritance")
+	// The public caller's ancestors are sanitized before the merge, the system caller's are not.
+	for _, headers := range []map[string]string{systemHeaders, publicHeaders} {
+		for _, id := range []uuid.UUID{tree.institution, tree.branch} {
+			illConfig := getEntryJSON(t, entryPath(id), headers)["illConfig"].(map[string]any)
+			require.Equal(t, float64(25), illConfig["maxRequestsPerPatron"], "a local value overrides the consortium")
+			require.NotContains(t, illConfig, "defaultLoanPeriod", "0 turns the fallback off and is omitted, even below the institution")
+			require.Equal(t, []any{}, illConfig["lendersOfLastResort"], "an empty list blocks inheritance")
+		}
 	}
 	require.Equal(t, float64(0), getEntryJSON(t, path+"?resolve-inherit=false", systemHeaders)["illConfig"].(map[string]any)["defaultLoanPeriod"])
 
