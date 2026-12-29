@@ -54,6 +54,11 @@ func NewBatchActionService(eventBus events.EventBus, prRepo pr_db.PrRepo, schedR
 	return s
 }
 
+// SetActionMappingService supplies the shared request mapping resolver.
+func (s *BatchActionService) SetActionMappingService(service prservice.ActionMappingService) {
+	s.actionMappingService = service
+}
+
 func (s *BatchActionService) BatchAction(ctx common.ExtendedContext, event events.Event) {
 	_, _ = s.eventBus.ProcessTask(ctx, event, events.SignalConsumers, s.batchAction)
 }
@@ -222,7 +227,7 @@ func (s *BatchActionService) RequestAging(ctx common.ExtendedContext, event even
 		for _, pr := range prs {
 			processedCount++
 			var action *pr_db.PatronRequestAction
-			actionMapping, mappingErr := s.actionMappingService.GetActionMapping(pr.IllRequest)
+			actionMapping, mappingErr := s.actionMappingService.ForRequest(ctx, pr)
 			if mappingErr != nil {
 				result.CustomData[pr.ID] = "could not find action mapping for patron request: " + pr.ID + ", error: " + mappingErr.Error()
 				continue

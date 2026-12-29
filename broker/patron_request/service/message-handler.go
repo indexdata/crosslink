@@ -50,6 +50,11 @@ func CreatePatronRequestMessageHandler(prRepo pr_db.PrRepo, eventRepo events.Eve
 	}
 }
 
+// SetActionMappingService supplies the shared request mapping resolver.
+func (m *PatronRequestMessageHandler) SetActionMappingService(service ActionMappingService) {
+	m.actionMappingService = service
+}
+
 func (m *PatronRequestMessageHandler) SetAutoActionRunner(autoActionRunner AutoActionRunner) {
 	m.autoActionRunner = autoActionRunner
 }
@@ -62,8 +67,8 @@ func (m *PatronRequestMessageHandler) runAutoActionsOnStateEntry(ctx common.Exte
 	return m.autoActionRunner.RunAutoActionsOnStateEntry(ctx, pr, parentEventID, user)
 }
 
-func (m *PatronRequestMessageHandler) applyEventTransition(pr pr_db.PatronRequest, eventName MessageEvent) (pr_db.PatronRequest, bool, bool, error) {
-	actionMapping, err := m.actionMappingService.GetActionMapping(pr.IllRequest)
+func (m *PatronRequestMessageHandler) applyEventTransition(ctx common.ExtendedContext, pr pr_db.PatronRequest, eventName MessageEvent) (pr_db.PatronRequest, bool, bool, error) {
+	actionMapping, err := m.actionMappingService.ForRequest(ctx, pr)
 	if err != nil {
 		return pr, false, false, err
 	}
@@ -343,7 +348,7 @@ func (m *PatronRequestMessageHandler) handleSupplyingAgencyMessageWithParent(ctx
 	}
 
 	result.StateModelEvent = string(eventName)
-	updatedPr, stateChanged, eventDefined, err := m.applyEventTransition(pr, eventName)
+	updatedPr, stateChanged, eventDefined, err := m.applyEventTransition(ctx, pr, eventName)
 	if err != nil {
 		return createSAMResponse(sam, iso18626.TypeMessageStatusERROR, &iso18626.ErrorData{
 			ErrorType:  iso18626.TypeErrorTypeUnrecognisedDataValue,
@@ -376,7 +381,7 @@ func (m *PatronRequestMessageHandler) handleSupplyingAgencyMessageWithParent(ctx
 }
 
 func (m *PatronRequestMessageHandler) updatePatronRequestAndCreateSamResponse(ctx common.ExtendedContext, pr pr_db.PatronRequest, sam iso18626.SupplyingAgencyMessage, cancellationReason string, stateChanged bool, parentEventID *string) (events.EventStatus, *iso18626.ISO18626Message, error) {
-	_, err := m.prRepo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(pr))
+	pr, err := m.prRepo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(pr))
 	if err != nil {
 		return createSAMResponse(sam, iso18626.TypeMessageStatusERROR, &iso18626.ErrorData{
 			ErrorType:  iso18626.TypeErrorTypeUnrecognisedDataValue,
@@ -476,7 +481,9 @@ func (m *PatronRequestMessageHandler) handleRequestMessageWithPeer(ctx common.Ex
 			})
 		return status, response, existingPr, handleErr
 	}
-	stateModelName, actionMapping, err := m.actionMappingService.ResolveActionMapping(request)
+	stateModelName, actionMapping, err := m.actionMappingService.ResolveForRequest(ctx, pr_db.PatronRequest{
+		Side: SideLending, SupplierSymbol: getDbText(supplierSymbol), IllRequest: request,
+	})
 	if err != nil {
 		status, response, handleErr := createRequestResponse(request, iso18626.TypeMessageStatusERROR, &iso18626.ErrorData{
 			ErrorType:  iso18626.TypeErrorTypeUnrecognisedDataValue,
@@ -610,7 +617,7 @@ func (m *PatronRequestMessageHandler) handleRequestingAgencyMessageWithParent(ct
 	}
 
 	result.StateModelEvent = string(eventName)
-	updatedPr, stateChanged, eventDefined, err := m.applyEventTransition(pr, eventName)
+	updatedPr, stateChanged, eventDefined, err := m.applyEventTransition(ctx, pr, eventName)
 	if err != nil {
 		return createRAMResponse(ram, iso18626.TypeMessageStatusERROR, &ram.Action, &iso18626.ErrorData{
 			ErrorType:  iso18626.TypeErrorTypeUnrecognisedDataValue,
@@ -645,7 +652,7 @@ func createRAMResponse(ram iso18626.RequestingAgencyMessage, messageStatus iso18
 }
 
 func (m *PatronRequestMessageHandler) updatePatronRequestAndCreateRamResponse(ctx common.ExtendedContext, pr pr_db.PatronRequest, ram iso18626.RequestingAgencyMessage, cancellationReason string, action *iso18626.TypeAction, stateChanged bool, parentEventID *string, eventName MessageEvent) (events.EventStatus, *iso18626.ISO18626Message, error) {
-	_, err := m.prRepo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(pr))
+	pr, err := m.prRepo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(pr))
 	if err != nil {
 		return createRAMResponse(ram, iso18626.TypeMessageStatusERROR, action, &iso18626.ErrorData{
 			ErrorType:  iso18626.TypeErrorTypeUnrecognisedDataValue,

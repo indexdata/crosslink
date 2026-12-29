@@ -19,6 +19,7 @@ import (
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
 	prservice "github.com/indexdata/crosslink/broker/patron_request/service"
 	sched_db "github.com/indexdata/crosslink/broker/scheduler/db"
+	"github.com/indexdata/crosslink/iso18626"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1342,8 +1343,8 @@ type recordingStateValidator struct {
 	err         error
 }
 
-func (v *recordingStateValidator) ValidateImportState(model string, serviceType proapi.StateModelServiceType, side pr_db.PatronRequestSide, state pr_db.PatronRequestState) (bool, error) {
-	v.model, v.serviceType, v.side, v.state = model, serviceType, side, state
+func (v *recordingStateValidator) ValidateImportState(model string, request iso18626.Request, side pr_db.PatronRequestSide, state pr_db.PatronRequestState) (bool, error) {
+	v.model, v.serviceType, v.side, v.state = model, proapi.StateModelServiceType(request.ServiceInfo.ServiceType), side, state
 	return v.terminal, v.err
 }
 

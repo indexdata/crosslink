@@ -15,6 +15,7 @@ import (
 	"github.com/indexdata/crosslink/broker/events"
 	prapi "github.com/indexdata/crosslink/broker/patron_request/api"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
+	prservice "github.com/indexdata/crosslink/broker/patron_request/service"
 	ps_db "github.com/indexdata/crosslink/broker/pullslip/db"
 	psoapi "github.com/indexdata/crosslink/broker/pullslip/oapi"
 	psservice "github.com/indexdata/crosslink/broker/pullslip/service"
@@ -26,11 +27,12 @@ import (
 const MAX_RECORDS_PER_PDF = 100
 
 type PullSlipApiHandler struct {
-	eventBus       events.EventBus
-	psRepo         ps_db.PsRepo
-	prRepo         pr_db.PrRepo
-	pdfService     psservice.PdfService
-	tenantResolver *tenant.TenantResolver
+	actionMappingService prservice.ActionMappingService
+	eventBus             events.EventBus
+	psRepo               ps_db.PsRepo
+	prRepo               pr_db.PrRepo
+	pdfService           psservice.PdfService
+	tenantResolver       *tenant.TenantResolver
 }
 
 func NewPsApiHandler(psRepo ps_db.PsRepo, prRepo pr_db.PrRepo, tenantResolver *tenant.TenantResolver, eventBus events.EventBus) PullSlipApiHandler {
@@ -41,6 +43,11 @@ func NewPsApiHandler(psRepo ps_db.PsRepo, prRepo pr_db.PrRepo, tenantResolver *t
 		tenantResolver: tenantResolver,
 		pdfService:     psservice.NewPdfService(prRepo),
 	}
+}
+
+// SetActionMappingService supplies the shared request mapping resolver.
+func (p *PullSlipApiHandler) SetActionMappingService(service prservice.ActionMappingService) {
+	p.actionMappingService = service
 }
 
 func (p PullSlipApiHandler) GetPullslipsId(w http.ResponseWriter, r *http.Request, id string, params psoapi.GetPullslipsIdParams) {
@@ -161,7 +168,7 @@ func (p PullSlipApiHandler) PostPullslips(w http.ResponseWriter, r *http.Request
 		api.AddInternalError(ctx, w, err)
 		return
 	}
-	if err := psservice.QueuePullslipPrinted(p.eventBus, prs, nil, nil); err != nil {
+	if err := psservice.QueuePullslipPrinted(ctx, &p.actionMappingService, p.eventBus, prs, nil, nil); err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
 	}
@@ -192,7 +199,7 @@ func (p PullSlipApiHandler) PostPullslipsIdRegenerate(w http.ResponseWriter, r *
 		api.AddInternalError(ctx, w, err)
 		return
 	}
-	if err := psservice.QueuePullslipPrinted(p.eventBus, prs, nil, nil); err != nil {
+	if err := psservice.QueuePullslipPrinted(ctx, &p.actionMappingService, p.eventBus, prs, nil, nil); err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
 	}

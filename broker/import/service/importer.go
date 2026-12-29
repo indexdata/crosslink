@@ -59,7 +59,7 @@ var ErrImportRecordTooLarge = errors.New("import record too large")
 var ErrTooManyImportHridPrefixes = fmt.Errorf("import uses request IDs from more than %d combinations of owner, requester and prefix", maxImportHridPrefixes)
 
 type importStateValidator interface {
-	ValidateImportState(string, proapi.StateModelServiceType, pr_db.PatronRequestSide, pr_db.PatronRequestState) (bool, error)
+	ValidateImportState(string, iso18626.Request, pr_db.PatronRequestSide, pr_db.PatronRequestState) (bool, error)
 }
 
 // RequestIdPrefixResolver resolves the prefix of the request IDs the broker
@@ -665,7 +665,7 @@ func (i Importer) normalizePatronRequest(owner string, apiBundle importoapi.Impo
 	if i.stateValidator == nil {
 		return importdb.PatronRequestBundle{}, nil, errors.New("state validator is required")
 	}
-	terminal, err := i.stateValidator.ValidateImportState(request.StateModel, serviceType, side, pr_db.PatronRequestState(request.State))
+	terminal, err := i.stateValidator.ValidateImportState(request.StateModel, request.IllRequest, side, pr_db.PatronRequestState(request.State))
 	if err != nil {
 		return importdb.PatronRequestBundle{}, nil, fmt.Errorf("validate patron request state: %w", err)
 	}

@@ -500,7 +500,7 @@ func TestValidateImportState(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			terminal, err := service.ValidateImportState(tt.modelName, tt.serviceType, tt.side, tt.state)
+			terminal, err := service.ValidateImportState(tt.modelName, iso18626.Request{ServiceInfo: &iso18626.ServiceInfo{ServiceType: iso18626.TypeServiceType(tt.serviceType)}}, tt.side, tt.state)
 			assert.Equal(t, tt.terminal, terminal)
 			if tt.errorText == "" {
 				assert.NoError(t, err)
@@ -520,7 +520,7 @@ func TestValidateStateModelRejectsEmptyAppliesToServiceTypes(t *testing.T) {
 	for stateIndex := range model.States {
 		state := &model.States[stateIndex]
 		if state.Side == proapi.REQUESTER && state.Name == string(BorrowerStateShipped) {
-			state.AppliesTo = &proapi.AppliesTo{}
+			state.AppliesTo = &proapi.AppliesTo{ServiceTypes: []proapi.StateModelServiceType{}}
 			break
 		}
 	}

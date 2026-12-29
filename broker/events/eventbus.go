@@ -42,6 +42,8 @@ type EventBus interface {
 	ProcessTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
 	// ProcessExclusiveTask runs h only when no older incomplete task exists for the same domain object and event name.
 	ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
+	// ProcessExclusiveInlineTask processes a freshly created inline task and recovers its lifecycle writes without rerunning h.
+	ProcessExclusiveInlineTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
 	FindAncestor(descendant *Event, eventName EventName) *Event
 	GetLatestRequestEventByAction(ctx common.ExtendedContext, illTransId string, action string) (Event, error)
 }
@@ -349,10 +351,10 @@ func (p *PostgresEventBus) beginTask(ctx common.ExtendedContext, eventId string,
 }
 
 func (p *PostgresEventBus) CompleteTask(eventId string, result *EventResult, status EventStatus, target SignalTarget) (Event, error) {
-	return p.completeTask(p.ctx, eventId, result, status, target)
+	return p.completeTask(p.ctx, eventId, result, status, target, false)
 }
 
-func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId string, result *EventResult, status EventStatus, target SignalTarget) (Event, error) {
+func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId string, result *EventResult, status EventStatus, target SignalTarget, recoverInline bool) (Event, error) {
 	ctx, cancel := taskLifecycleContext(ctx)
 	defer cancel()
 	var event Event
@@ -368,7 +370,12 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		if event.EventType != EventTypeTask {
 			return fmt.Errorf("cannot complete task processing, event is not a TASK but %s", event.EventType)
 		}
-		if event.EventStatus != EventStatusProcessing {
+		if recoverInline && event.EventStatus == status {
+			// The previous completion may have committed even if the caller got an error.
+			return nil
+		}
+		canRetireUnstarted := recoverInline && event.EventStatus == EventStatusNew && status == EventStatusError
+		if event.EventStatus != EventStatusProcessing && !canRetireUnstarted {
 			return fmt.Errorf("cannot complete task processing, event is not in state PROCESSING but %s", event.EventStatus)
 		}
 		event.EventStatus = status
@@ -411,7 +418,11 @@ func (p *PostgresEventBus) HandleTaskCompleted(eventName EventName, role Handler
 }
 
 func (p *PostgresEventBus) ProcessTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
-	inEvent := &event
+	return p.processTask(ctx, event, target, h, false)
+}
+
+func (p *PostgresEventBus) processTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult), recoverInline bool) (Event, error) {
+	inEvent := event
 	workerID := repo.BatchWorker(ctx)
 	var err error
 	if event.ID == workerID && event.EventStatus == EventStatusProcessing {
@@ -422,7 +433,14 @@ func (p *PostgresEventBus) ProcessTask(ctx common.ExtendedContext, event Event, 
 		event, err = p.beginTask(ctx, event.ID, target)
 	}
 	if err != nil {
-		p.getEventContext(inEvent).Logger().Warn("failed to start processing TASK event", "error", err, "eventName", inEvent.EventName)
+		p.getEventContext(&inEvent).Logger().Warn("failed to start processing TASK event", "error", err, "eventName", inEvent.EventName)
+		if recoverInline && !errors.Is(err, repo.ErrBatchLeaseLost) {
+			// Inline tasks have one caller. Close the task without running its action,
+			// whether the start transaction left the task NEW or PROCESSING.
+			status, result := NewErrorResult("inline task could not start", err.Error())
+			closed, closeErr := p.completeTask(ctx, inEvent.ID, result, status, target, true)
+			return closed, errors.Join(err, closeErr)
+		}
 		return event, err
 	}
 
@@ -438,17 +456,34 @@ func (p *PostgresEventBus) ProcessTask(ctx common.ExtendedContext, event Event, 
 		status, result = h(ctx, event)
 	}
 
-	event, err = p.completeTask(ctx, event.ID, result, status, target)
+	event, err = p.completeTask(ctx, inEvent.ID, result, status, target, false)
 	if err != nil {
-		p.getEventContext(inEvent).Logger().Warn("failed to complete processing TASK event", "error", err, "eventName", inEvent.EventName)
-		return event, err
+		p.getEventContext(&inEvent).Logger().Warn("failed to complete processing TASK event", "error", err, "eventName", inEvent.EventName)
+		if !recoverInline || errors.Is(err, repo.ErrBatchLeaseLost) {
+			return event, err
+		}
+		completed, retryErr := p.completeTask(ctx, inEvent.ID, result, status, target, true)
+		if retryErr != nil {
+			return completed, errors.Join(err, retryErr)
+		}
+		event = completed
 	}
 	return event, actionErr
 }
 
 func (p *PostgresEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
+	return p.processExclusiveTask(ctx, event, target, h, false)
+}
+
+// ProcessExclusiveInlineTask finalizes a task created for this invocation even
+// if its first start or completion write fails. The handler runs at most once.
+func (p *PostgresEventBus) ProcessExclusiveInlineTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
+	return p.processExclusiveTask(ctx, event, target, h, true)
+}
+
+func (p *PostgresEventBus) processExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult), recoverInline bool) (Event, error) {
 	var exclusivityCheckErr error
-	event, err := p.ProcessTask(ctx, event, target, func(ctx common.ExtendedContext, event Event) (EventStatus, *EventResult) {
+	event, err := p.processTask(ctx, event, target, func(ctx common.ExtendedContext, event Event) (EventStatus, *EventResult) {
 		conflict, err := p.repo.GetOlderIncompleteEvent(ctx, event)
 		if err == nil {
 			p.getEventContext(&event).Logger().Warn("exclusive task blocked by older incomplete task",
@@ -464,7 +499,7 @@ func (p *PostgresEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, even
 		}
 
 		return h(ctx, event)
-	})
+	}, recoverInline)
 	if err != nil {
 		return event, err
 	}

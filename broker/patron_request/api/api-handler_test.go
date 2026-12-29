@@ -1992,6 +1992,56 @@ func TestPutPatronRequestsIdDuplicateStateIsEditable(t *testing.T) {
 	}
 }
 
+func TestPutPatronRequestsIdPreservesStateApplicability(t *testing.T) {
+	const source = `{"name":"example","states":[
+		{"name":"NEW","side":"REQUESTER","initial":true,"actions":[
+			{"name":"validate-patron","appliesTo":{"serviceTypes":["Loan"],"requestTypes":["New"]},"transitions":{"review":"INVALID_PATRON"}},
+			{"name":"close-request","transitions":{"success":"MANUALLY_CLOSED"}}
+		]},
+		{"name":"INVALID_PATRON","side":"REQUESTER","editable":true,"appliesTo":{"serviceTypes":["Loan"],"requestTypes":["New"]},"actions":[
+			{"name":"close-request","transitions":{"success":"MANUALLY_CLOSED"}}
+		]},
+		{"name":"MANUALLY_CLOSED","side":"REQUESTER","terminal":true}
+	]}`
+	models := &prservice.StateModelService{}
+	model, err := models.GetStateModel("default")
+	require.NoError(t, err)
+	*model = proapi.StateModel{}
+	require.NoError(t, json.Unmarshal([]byte(source), model))
+	require.NoError(t, prservice.ValidateStateModel(model))
+
+	for _, tc := range []struct {
+		name        string
+		serviceType iso18626.TypeServiceType
+		requestType iso18626.TypeRequestType
+		wantStatus  int
+	}{
+		{"applicable types", iso18626.TypeServiceTypeLoan, iso18626.TypeRequestTypeNew, http.StatusOK},
+		{"inapplicable request type", iso18626.TypeServiceTypeLoan, iso18626.TypeRequestTypeRetry, http.StatusBadRequest},
+		{"inapplicable service type", iso18626.TypeServiceTypeCopy, iso18626.TypeRequestTypeNew, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &PrRepoUpdateCapture{state: prservice.BorrowerStateInvalidPatron}
+			api := NewPrApiHandler(repo, mockEventBus, mockEventRepo, tenant.NewResolver(), nil, 10)
+			api.SetActionMappingService(prservice.ActionMappingService{SMService: models})
+			ill := validIllRequest()
+			ill.ServiceInfo.ServiceType = tc.serviceType
+			ill.ServiceInfo.RequestType = &tc.requestType
+			request := httptest.NewRequest(http.MethodPut, "/", putBody(t, "3", ill))
+			response := httptest.NewRecorder()
+			api.PutPatronRequestsId(response, request, "3", proapi.PutPatronRequestsIdParams{})
+			require.Equal(t, tc.wantStatus, response.Code, response.Body.String())
+			if tc.wantStatus == http.StatusBadRequest {
+				assert.Nil(t, repo.lastUpdateParams)
+				assert.Contains(t, response.Body.String(), "updated service or request type")
+			} else {
+				require.NotNil(t, repo.lastUpdateParams)
+				assert.Equal(t, prservice.BorrowerStateInvalidPatron, repo.lastUpdateParams.State)
+			}
+		})
+	}
+}
+
 func TestPutPatronRequestsIdNotFound(t *testing.T) {
 	handler := NewPrApiHandler(new(PrRepoError), mockEventBus, mockEventRepo, tenant.NewResolver(), nil, 10)
 	req, _ := http.NewRequest("PUT", "/", putBody(t, "2", validIllRequest()))

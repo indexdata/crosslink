@@ -51,7 +51,7 @@ func (s *BatchActionService) Overdue(ctx common.ExtendedContext, event events.Ev
 			if err := ctx.Err(); err != nil {
 				return events.NewErrorResult("overdue batch interrupted", err.Error())
 			}
-			mapping, err := s.actionMappingService.GetActionMapping(request.IllRequest)
+			mapping, err := s.actionMappingService.ForRequest(ctx, request)
 			if err == nil {
 				if !mapping.IsActionSupported(request, action) {
 					continue

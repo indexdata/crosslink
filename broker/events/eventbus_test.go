@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/indexdata/crosslink/broker/common"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 )
@@ -44,6 +45,53 @@ func TestProcessExclusiveTaskCompletesTaskWhenExclusivityCheckFails(t *testing.T
 type exclusiveCheckErrorRepo struct {
 	event    Event
 	checkErr error
+}
+
+func TestProcessExclusiveInlineTaskKeepsAlreadyCommittedCompletion(t *testing.T) {
+	repo := &lostInlineCompletionReplyRepo{exclusiveCheckErrorRepo: exclusiveCheckErrorRepo{
+		event: Event{ID: "inline-action", EventType: EventTypeTask, EventName: EventNameInvokeAction, EventStatus: EventStatusNew},
+	}}
+	bus := NewPostgresEventBus(repo, "")
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	bus.ctx = ctx
+	calls := 0
+	event, err := bus.ProcessExclusiveInlineTask(ctx, repo.event, SignalConsumers, func(common.ExtendedContext, Event) (EventStatus, *EventResult) {
+		calls++
+		return EventStatusSuccess, &EventResult{CommonEventData: CommonEventData{Note: "recorded result"}}
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, 1, repo.completionSignals)
+	assert.Equal(t, EventStatusSuccess, event.EventStatus)
+	assert.Equal(t, "recorded result", event.ResultData.Note)
+}
+
+type lostInlineCompletionReplyRepo struct {
+	exclusiveCheckErrorRepo
+	lostReply         bool
+	completionSignals int
+}
+
+func (r *lostInlineCompletionReplyRepo) WithTxFunc(_ common.ExtendedContext, fn func(EventRepo) error) error {
+	if err := fn(r); err != nil {
+		return err
+	}
+	if r.event.EventStatus == EventStatusSuccess && !r.lostReply {
+		r.lostReply = true
+		return errors.New("connection lost after task completion commit")
+	}
+	return nil
+}
+
+func (r *lostInlineCompletionReplyRepo) GetOlderIncompleteEvent(common.ExtendedContext, Event) (Event, error) {
+	return Event{}, pgx.ErrNoRows
+}
+
+func (r *lostInlineCompletionReplyRepo) Notify(_ common.ExtendedContext, _ string, signal Signal, _ SignalTarget) error {
+	if signal == SignalTaskComplete {
+		r.completionSignals++
+	}
+	return nil
 }
 
 func (r *exclusiveCheckErrorRepo) WithTxFunc(ctx common.ExtendedContext, fn func(EventRepo) error) error {

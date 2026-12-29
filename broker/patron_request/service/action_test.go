@@ -5732,6 +5732,10 @@ func (m *MockEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, event ev
 	return event, nil
 }
 
+func (m *MockEventBus) ProcessExclusiveInlineTask(ctx common.ExtendedContext, event events.Event, target events.SignalTarget, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
+	return m.ProcessExclusiveTask(ctx, event, target, h)
+}
+
 func (m *MockEventBus) CreateTask(id string, eventName events.EventName, data events.EventData, eventClass events.EventDomain, parentId *string, target events.SignalTarget) (string, error) {
 	m.createdTaskData = append(m.createdTaskData, data)
 	m.createdTaskNames = append(m.createdTaskNames, eventName)

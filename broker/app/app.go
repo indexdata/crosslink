@@ -192,7 +192,9 @@ func Init(ctx context.Context) (Context, error) {
 	var emailSenderService *sched_service.EmailSenderService
 	emailSenderService, err = sched_service.NewEmailSenderService(prRepo, illRepo, eventBus)
 
+	actionMappingService := prservice.NewActionMappingService(illRepo, dirAdapter)
 	prMessageHandler := prservice.CreatePatronRequestMessageHandler(prRepo, eventRepo, illRepo, eventBus)
+	prMessageHandler.SetActionMappingService(actionMappingService)
 	iso18626Handler := handler.CreateIso18626Handler(eventBus, eventRepo, illRepo, dirAdapter)
 	lmsCreator := lms.NewLmsCreator(illRepo, dirAdapter)
 	lookupAdapterCreator := catalog.NewLookupAdapterCreator(AVAILABILITY_ADAPTER, METAPROXY_URL)
@@ -205,6 +207,7 @@ func Init(ctx context.Context) (Context, error) {
 	tenantResolver := tenant.NewResolver().WithIllRepo(illRepo).WithLookupAdapter(dirAdapter).WithTenantToSymbol(TENANT_TO_SYMBOL)
 	apiHandler := api.NewApiHandler(eventRepo, illRepo, tenantResolver, dirAdapter, API_PAGE_SIZE)
 	prApiHandler := prapi.NewPrApiHandler(prRepo, eventBus, eventRepo, tenantResolver, &iso18626Handler, API_PAGE_SIZE)
+	prApiHandler.SetActionMappingService(actionMappingService)
 	prApiHandler.SetPrefillProvider(prservice.NewPrefillService(illRepo, dirAdapter, lookupAdapterFactory))
 	prApiHandler.SetPickupLocationValidator(prActionService)
 	prApiHandler.SetRequestIdPrefixResolver(prActionService)
@@ -212,8 +215,12 @@ func Init(ctx context.Context) (Context, error) {
 	prApiHandler.SetActionTaskProcessor(prActionService)
 	sseBroker := api.NewSseBroker(appCtx, tenantResolver)
 	psApiHandler := psapi.NewPsApiHandler(psRepo, prRepo, tenantResolver, eventBus)
+	psApiHandler.SetActionMappingService(actionMappingService)
 
 	batchActionService := sched_service.NewBatchActionService(eventBus, prRepo, schedRepo, emailSenderService, prRepo.(sched_service.PatronRequestArchiveRepo)).WithIllTransactionArchiveRepo(illRepo.(sched_service.IllTransactionArchiveRepo))
+
+	batchActionService.SetActionMappingService(actionMappingService)
+	emailSenderService.SetActionMappingService(actionMappingService)
 
 	if err != nil {
 		appCtx.Logger().Warn("email service not available, email sending events will fail", "error", err)

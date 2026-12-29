@@ -88,6 +88,11 @@ func (a *PatronRequestApiHandler) SetRequestIdPrefixResolver(resolver RequestIdP
 	a.requestIdPrefixResolver = resolver
 }
 
+// SetActionMappingService supplies the shared request mapping resolver.
+func (a *PatronRequestApiHandler) SetActionMappingService(service prservice.ActionMappingService) {
+	a.actionMappingService = service
+}
+
 func (a *PatronRequestApiHandler) SetAutoActionRunner(autoActionRunner prservice.AutoActionRunner) {
 	a.autoActionRunner = autoActionRunner
 }
@@ -329,7 +334,9 @@ func (a *PatronRequestApiHandler) PostPatronRequests(w http.ResponseWriter, r *h
 		api.AddInternalError(ctx, w, err)
 		return
 	}
-	stateModelName, actionMapping, err := a.actionMappingService.ResolveActionMapping(illRequest)
+	stateModelName, actionMapping, err := a.actionMappingService.ResolveForRequest(ctx, pr_db.PatronRequest{
+		Side: prservice.SideBorrowing, RequesterSymbol: getDbText(&symbol), IllRequest: illRequest,
+	})
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
@@ -469,7 +476,7 @@ func isSideParamValid(side *proapi.Side) bool {
 }
 
 func (a *PatronRequestApiHandler) checkEditable(w http.ResponseWriter, ctx common.ExtendedContext, pr pr_db.PatronRequest) bool {
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, pr)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return true
@@ -558,14 +565,18 @@ func (a *PatronRequestApiHandler) PutPatronRequestsId(w http.ResponseWriter, r *
 		api.AddInternalError(ctx, w, err)
 		return
 	}
-	stateModelName, _, err := a.actionMappingService.ResolveActionMapping(illRequest)
+	stateModelName, actionMapping, err := a.actionMappingService.ResolveActionMapping(illRequest)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
 	}
 
-	existingPr.RequesterReqID = getDbText(&requesterReqId)
 	existingPr.IllRequest = illRequest
+	if !actionMapping.IsStateSupported(existingPr) {
+		api.AddBadRequestError(ctx, w, fmt.Errorf("state %q is unavailable for the updated service or request type", existingPr.State))
+		return
+	}
+	existingPr.RequesterReqID = getDbText(&requesterReqId)
 	if newPr.RequesterPickupLocationId.IsSpecified() {
 		existingPr.RequesterPickupLocationID = getPickupLocationID(newPr.RequesterPickupLocationId)
 		if !a.validatePickupLocation(w, ctx, existingPr) {
@@ -689,7 +700,7 @@ func (a *PatronRequestApiHandler) GetPatronRequestsIdActions(w http.ResponseWrit
 	if pr == nil {
 		return
 	}
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, *pr)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
@@ -748,7 +759,7 @@ func (a *PatronRequestApiHandler) PostPatronRequestsIdAction(w http.ResponseWrit
 		}
 	}
 
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, *pr)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
@@ -790,7 +801,7 @@ func (a *PatronRequestApiHandler) PostPatronRequestsIdTerminate(w http.ResponseW
 		return
 	}
 
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, *pr)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)
 		return
