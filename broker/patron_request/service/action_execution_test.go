@@ -138,6 +138,13 @@ type workflowActionBus struct {
 	parents []string
 }
 
+func (b *workflowActionBus) ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data events.EventData, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
+	if parentID != nil {
+		b.parents = append(b.parents, *parentID)
+	}
+	return b.MockEventBus.ProcessConditionalActionTask(ctx, requestID, parentID, data, h)
+}
+
 func (b *workflowActionBus) CreateTask(id string, name events.EventName, data events.EventData, domain events.EventDomain, parent *string, target events.SignalTarget) (string, error) {
 	if parent != nil {
 		b.parents = append(b.parents, *parent)

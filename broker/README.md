@@ -692,11 +692,17 @@ Only state entry evaluates conditional automation for execution. The condition
 belongs to the staff action's existing declaration and requires a manual or
 omitted trigger. While the action runs, the request leaves the staff attention
 queue. The action event records the system actor and links to the event that
-caused state entry. Failure restores attention and allows staff recovery. The
-broker retries a failed task completion write using the original action result.
-If a batch worker is abandoned during a conditional action, lease recovery
-restores attention for the request in its recorded state when it retires the
-task. A completed action clears that recovery record with its request update.
+caused state entry. Initial entry without a parent records a state-entry notice.
+Before running the action, the broker checks that the current state, service
+type, and request type still match the entry snapshot. It uses the Directory
+settings resolved at entry.
+
+Failure restores attention and allows staff recovery. The broker retries a
+failed completion write using the original action result. Both inline and
+batch conditional tasks have a lease. When the lease expires, the broker retires
+the task without replaying it and restores attention if the request is still in
+the recorded state. A completed action clears that recovery record with its
+request update.
 
 For CROSSLINK-374, the new-request notification applies to `New`, including
 omitted request types and staff rerequests. Both manual and automatic acceptance

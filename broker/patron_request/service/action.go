@@ -644,7 +644,7 @@ func (a *PatronRequestActionService) finalizeActionExecution(ctx common.Extended
 	var successorPr pr_db.PatronRequest
 	err := a.prRepo.WithTxFunc(ctx, func(repo pr_db.PrRepo) error {
 		if event.EventData.ConditionalAttentionState != nil {
-			if err := repo.SetBatchAttentionRecoveryState(ctx, event.ID, currentPr.ID, nil); err != nil {
+			if err := repo.SetConditionalAttentionRecoveryState(ctx, event.ID, currentPr.ID, nil); err != nil {
 				return fmt.Errorf("clear conditional action attention recovery: %w", err)
 			}
 		}
@@ -714,6 +714,8 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 
 	currentState := pr.State
 	conditionalParentID := parentEventID
+	// Each action reloads the request before execution. Keep the same entry
+	// snapshot and settings for the entire chain.
 	for _, action := range autoActions {
 		actionName := pr_db.PatronRequestAction(action.Name)
 		actionParentID := parentEventID
@@ -758,7 +760,6 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 		if stateChanged {
 			return nil
 		}
-		pr = updatedPr
 	}
 
 	return nil
@@ -772,6 +773,9 @@ func (a *PatronRequestActionService) runStateEntryAction(ctx common.ExtendedCont
 	attentionManagedByTask := false
 	if conditional {
 		defer func() {
+			if errors.Is(err, repo.ErrBatchLeaseLost) || errors.Is(err, repo.ErrConditionalActionLeaseLost) {
+				return // An abandoned task no longer owns recovery.
+			}
 			if !attentionManagedByTask && (err != nil || completed.EventStatus != events.EventStatusSuccess) {
 				err = errors.Join(err, a.restoreConditionalActionAttention(ctx, pr, actionName))
 			}
@@ -782,25 +786,29 @@ func (a *PatronRequestActionService) runStateEntryAction(ctx common.ExtendedCont
 		CommonEventData: events.CommonEventData{Action: &actionName, User: user},
 		CustomData:      withStaticActionParams(nil, action.Params),
 	}
-	eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
-	if err != nil {
-		return events.Event{}, err
-	}
-	autoEvent := events.Event{ID: eventID, PatronRequestID: getDbText(pr.ID), EventData: data}
 	if !conditional {
+		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
+		if err != nil {
+			return events.Event{}, err
+		}
+		autoEvent := events.Event{ID: eventID, PatronRequestID: getDbText(pr.ID), EventData: data}
 		return a.processInvokeActionTask(ctx, autoEvent)
 	}
-	return a.eventBus.ProcessExclusiveInlineTask(ctx, autoEvent, events.SignalConsumers, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+	return a.eventBus.ProcessConditionalActionTask(ctx, pr.ID, parentEventID, data, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
 		current, err := a.updateConditionalActionAttention(ctx, pr, actionName, event.ID, false)
 		if err != nil {
 			return logActionErrorAndReturnResult(ctx, "failed to prepare conditional action", err)
 		}
-		if repo.BatchWorker(ctx) != "" {
+		if ownsConditionalAttention(ctx, event.ID) {
 			attentionManagedByTask = true
 			event.EventData.ConditionalAttentionState = &pr.State
 		}
 		return a.executeAction(ctx, event, mapping, current, actionName)
 	})
+}
+
+func ownsConditionalAttention(ctx common.ExtendedContext, taskID string) bool {
+	return repo.BatchWorker(ctx) != "" || (taskID != "" && repo.ConditionalActionTask(ctx) == taskID)
 }
 
 func (a *PatronRequestActionService) restoreConditionalActionAttention(ctx common.ExtendedContext, pr pr_db.PatronRequest, action pr_db.PatronRequestAction) error {
@@ -817,8 +825,8 @@ func (a *PatronRequestActionService) restoreConditionalActionAttention(ctx commo
 
 func (a *PatronRequestActionService) updateConditionalActionAttention(ctx common.ExtendedContext, entered pr_db.PatronRequest, action pr_db.PatronRequestAction, taskID string, failed bool) (current pr_db.PatronRequest, err error) {
 	err = a.prRepo.WithTxFunc(ctx, func(tx pr_db.PrRepo) error {
-		if !failed && repo.BatchWorker(ctx) != "" {
-			if err := tx.SetBatchAttentionRecoveryState(ctx, taskID, entered.ID, &entered.State); err != nil {
+		if !failed && ownsConditionalAttention(ctx, taskID) {
+			if err := tx.SetConditionalAttentionRecoveryState(ctx, taskID, entered.ID, &entered.State); err != nil {
 				return err
 			}
 		}
@@ -832,6 +840,13 @@ func (a *PatronRequestActionService) updateConditionalActionAttention(ctx common
 				return nil
 			}
 			return errors.New("conditional action state has changed")
+		}
+		if workflowServiceType(current.IllRequest) != workflowServiceType(entered.IllRequest) ||
+			workflowRequestType(current.IllRequest) != workflowRequestType(entered.IllRequest) {
+			if failed {
+				return nil
+			}
+			return errors.New("conditional action service or request type has changed")
 		}
 		if failed && current.LastAction.String == string(action) && current.NeedsAttention &&
 			(current.LastActionResult.String == string(events.EventStatusError) || current.LastActionResult.String == string(events.EventStatusProblem)) {

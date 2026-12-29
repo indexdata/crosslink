@@ -1,6 +1,7 @@
 package pr_db
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,7 +27,7 @@ type PrRepo interface {
 	ListPatronRequestsSearchView(ctx common.ExtendedContext, args ListPatronRequestsParams, pgcql pgcql.Query) ([]PatronRequestSearchView, int64, error)
 	GetPatronRequestsFacets(ctx common.ExtendedContext, facetFields []string, pgcql pgcql.Query) ([]Facet, error)
 	UpdatePatronRequest(ctx common.ExtendedContext, params UpdatePatronRequestParams) (PatronRequest, error)
-	SetBatchAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error
+	SetConditionalAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error
 	UpdatePatronRequestInternalNote(ctx common.ExtendedContext, id string, internalNote pgtype.Text) error
 	CreatePatronRequest(ctx common.ExtendedContext, params CreatePatronRequestParams) (PatronRequest, error)
 	DeletePatronRequest(ctx common.ExtendedContext, id string) error
@@ -263,30 +264,54 @@ func (r *PgPrRepo) UpdatePatronRequest(ctx common.ExtendedContext, params Update
 	return row.PatronRequest, err
 }
 
-// SetBatchAttentionRecoveryState arms or clears attention recovery in the same
+// LockConditionalActionLease checks the lease after locking it through commit.
+func LockConditionalActionLease(ctx context.Context, tx pgx.Tx, taskID string) (bool, error) {
+	active, err := (&Queries{}).LockConditionalActionLease(ctx, tx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return active, err
+}
+
+// SetConditionalAttentionRecoveryState arms or clears attention recovery in the same
 // transaction as the request update. The worker must still own the task.
-func (r *PgPrRepo) SetBatchAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error {
+func (r *PgPrRepo) SetConditionalAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error {
 	if r.Tx == nil {
-		return errors.New("batch attention recovery requires a request transaction")
+		return errors.New("conditional attention recovery requires a request transaction")
 	}
 	workerID := repo.BatchWorker(ctx)
-	if err := repo.LockBatchWorker(ctx, r.Tx, workerID); err != nil {
-		return err
+	leaseLost := repo.ErrConditionalActionLeaseLost
+	if workerID != "" {
+		leaseLost = repo.ErrBatchLeaseLost
+		if err := repo.LockBatchWorker(ctx, r.Tx, workerID); err != nil {
+			return err
+		}
+	} else {
+		if repo.ConditionalActionTask(ctx) != taskID {
+			return leaseLost
+		}
+		active, err := LockConditionalActionLease(ctx, r.Tx, taskID)
+		if err != nil {
+			return fmt.Errorf("check conditional action lease: %w", err)
+		}
+		if !active {
+			return leaseLost
+		}
 	}
-	params := SetBatchAttentionRecoveryStateParams{
-		WorkerID:  workerID,
+	params := SetConditionalAttentionRecoveryStateParams{
+		WorkerID:  pgtype.Text{String: workerID, Valid: workerID != ""},
 		TaskID:    taskID,
 		RequestID: pgtype.Text{String: requestID, Valid: true},
 	}
 	if state != nil {
 		params.RecoveryState = pgtype.Text{String: string(*state), Valid: true}
 	}
-	count, err := r.queries.SetBatchAttentionRecoveryState(ctx, r.Tx, params)
+	count, err := r.queries.SetConditionalAttentionRecoveryState(ctx, r.Tx, params)
 	if err != nil {
-		return fmt.Errorf("write batch attention recovery state: %w", err)
+		return fmt.Errorf("write conditional attention recovery state: %w", err)
 	}
 	if count == 0 {
-		return repo.ErrBatchLeaseLost
+		return leaseLost
 	}
 	return nil
 }

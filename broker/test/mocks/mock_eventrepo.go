@@ -14,6 +14,7 @@ import (
 
 type MockEventRepositorySuccess struct {
 	mock.Mock
+	events.EventRepo
 }
 
 func (r *MockEventRepositorySuccess) WithTxFunc(ctx common.ExtendedContext, fn func(events.EventRepo) error) error {
@@ -103,6 +104,7 @@ func (r *MockEventRepositorySuccess) GetPatronRequestEvents(ctx common.ExtendedC
 
 type MockEventRepositoryError struct {
 	mock.Mock
+	events.EventRepo
 }
 
 func (r *MockEventRepositoryError) WithTxFunc(ctx common.ExtendedContext, fn func(events.EventRepo) error) error {

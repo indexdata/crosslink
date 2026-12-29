@@ -3,6 +3,7 @@ package prservice
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,7 +17,9 @@ import (
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
 	"github.com/indexdata/crosslink/broker/repo"
 	test "github.com/indexdata/crosslink/broker/test/utils"
+	"github.com/indexdata/crosslink/iso18626"
 	"github.com/indexdata/crosslink/testutil"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
@@ -54,9 +57,11 @@ func TestConditionalWorkflowPostgresAttentionAndAudit(t *testing.T) {
 		name         string
 		failStart    bool
 		failComplete bool
+		parentless   bool
 		automaticErr string
 	}{
 		{name: "action failure", automaticErr: "failed with status ERROR"},
+		{name: "parentless initial entry", parentless: true, automaticErr: "failed with status ERROR"},
 		{name: "task start write fails", failStart: true, automaticErr: "task lifecycle write failed"},
 		{name: "task completion write fails", failComplete: true, automaticErr: "failed with status ERROR"},
 	} {
@@ -81,8 +86,12 @@ func TestConditionalWorkflowPostgresAttentionAndAudit(t *testing.T) {
 				NeedsAttention: true, Language: pr_db.LANGUAGE, Items: []pr_db.PrItem{},
 			})
 			require.NoError(t, err)
-			parentID, err := bus.CreateNotice(pr.ID, events.EventNamePatronRequestMessage, events.EventData{}, events.EventStatusSuccess, events.EventDomainPatronRequest, events.SignalObservers)
-			require.NoError(t, err)
+			var parentID *string
+			if !tc.parentless {
+				id, err := bus.CreateNotice(pr.ID, events.EventNamePatronRequestMessage, events.EventData{}, events.EventStatusSuccess, events.EventDomainPatronRequest, events.SignalObservers)
+				require.NoError(t, err)
+				parentID = &id
+			}
 
 			creator := new(MockLmsCreator)
 			if !tc.failStart {
@@ -99,7 +108,7 @@ func TestConditionalWorkflowPostgresAttentionAndAudit(t *testing.T) {
 					return workflowSettings{AutoAcceptCancellation: true}, nil
 				},
 			}
-			require.ErrorContains(t, actions.RunAutoActionsOnStateEntry(ctx, pr, &parentID, "requester"), tc.automaticErr)
+			require.ErrorContains(t, actions.RunAutoActionsOnStateEntry(ctx, pr, parentID, "requester"), tc.automaticErr)
 			assert.False(t, injected.start.Load())
 			assert.False(t, injected.complete.Load())
 			creator.AssertExpectations(t)
@@ -112,7 +121,17 @@ func TestConditionalWorkflowPostgresAttentionAndAudit(t *testing.T) {
 			assert.True(t, mapping.IsActionAvailable(after, LenderActionAcceptCancel))
 			select {
 			case e := <-completed:
-				assert.Equal(t, parentID, e.ParentID.String)
+				require.True(t, e.ParentID.Valid)
+				if tc.parentless {
+					entry, err := eventRepo.GetEvent(ctx, e.ParentID.String)
+					require.NoError(t, err)
+					assert.Equal(t, events.EventNamePatronRequestStateEntry, entry.EventName)
+					assert.Equal(t, events.EventTypeNotice, entry.EventType)
+					assert.Equal(t, pr.ID, entry.PatronRequestID.String)
+					assert.False(t, entry.ParentID.Valid)
+				} else {
+					assert.Equal(t, *parentID, e.ParentID.String)
+				}
 				assert.Equal(t, workflowSystemUser, e.EventData.User)
 				assert.Equal(t, LenderActionAcceptCancel, *e.EventData.Action)
 				assert.Equal(t, events.EventStatusError, e.EventStatus)
@@ -146,15 +165,17 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 	eventRepo := &events.PgEventRepo{}
 	eventRepo.Pool = pool
 	for _, tc := range []struct {
-		name          string
-		abandon       bool
-		moveRequest   bool
-		failBeforeEnd bool
+		name                string
+		abandon             bool
+		moveRequest         bool
+		failBeforeEnd       bool
+		loseCompletionReply bool
 	}{
 		{name: "second replica recovers abandoned action", abandon: true},
 		{name: "abandonment preserves newer request state", abandon: true, moveRequest: true},
 		{name: "early failure restores attention at task completion", failBeforeEnd: true},
 		{name: "finalized action leaves no attention to restore"},
+		{name: "committed child completion continues the chain", loseCompletionReply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
@@ -192,7 +213,12 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 				}
 				require.NoError(t, ValidateStateModel(model))
 			}
-			actions := CreatePatronRequestActionService(requestRepo, nil, bus, new(MockIso18626Handler), creator, nil, nil, nil)
+			var actionBus events.EventBus = bus
+			lostReply := &lostBatchCompletionReplyRepo{EventRepo: eventRepo, requestID: pr.ID}
+			if tc.loseCompletionReply {
+				actionBus = batchResultWithCustomData{events.WithContext(events.NewPostgresEventBus(lostReply, connection), ctx)}
+			}
+			actions := CreatePatronRequestActionService(requestRepo, nil, actionBus, new(MockIso18626Handler), creator, nil, nil, nil)
 			actions.actionMappingService = ActionMappingService{
 				SMService: &StateModelService{stateMap: map[string]*proapi.StateModel{defaultStateModelName: model}},
 				lookupSettings: func(common.ExtendedContext, pr_db.PatronRequest) (workflowSettings, error) {
@@ -221,7 +247,7 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 				during, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
 				require.NoError(t, err)
 				require.False(t, during.NeedsAttention)
-				task := getConditionalBatchTestTask(t, ctx, eventRepo, pr.ID)
+				task := getConditionalTestTask(t, ctx, eventRepo, pr.ID)
 				require.Equal(t, events.EventStatusProcessing, task.EventStatus)
 				require.Equal(t, &pr.State, task.EventData.ConditionalAttentionState)
 				if !tc.moveRequest {
@@ -236,7 +262,7 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 					require.NoError(t, err)
 					wrongCtx := repo.WithBatchWorker(ctx, wrongWorker)
 					err = requestRepo.WithTxFunc(wrongCtx, func(tx pr_db.PrRepo) error {
-						return tx.SetBatchAttentionRecoveryState(wrongCtx, task.ID, pr.ID, nil)
+						return tx.SetConditionalAttentionRecoveryState(wrongCtx, task.ID, pr.ID, nil)
 					})
 					require.ErrorIs(t, err, repo.ErrBatchLeaseLost)
 					stillMarked, err := eventRepo.GetEvent(ctx, task.ID)
@@ -270,7 +296,7 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 				}, 5*time.Second, 10*time.Millisecond)
 				staleWorker := repo.WithBatchWorker(ctx, rootID)
 				err = requestRepo.WithTxFunc(staleWorker, func(tx pr_db.PrRepo) error {
-					return tx.SetBatchAttentionRecoveryState(staleWorker, task.ID, pr.ID, &pr.State)
+					return tx.SetConditionalAttentionRecoveryState(staleWorker, task.ID, pr.ID, &pr.State)
 				})
 				require.ErrorIs(t, err, repo.ErrBatchLeaseLost)
 			} else {
@@ -281,8 +307,14 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 					t.Fatal("batch action did not finish")
 				}
 			}
+			if tc.loseCompletionReply {
+				assert.True(t, lostReply.injected.Load())
+				root, err := eventRepo.GetEvent(ctx, rootID)
+				require.NoError(t, err)
+				assert.Equal(t, events.EventStatusSuccess, root.EventStatus, "%+v", root.ResultData.EventError)
+			}
 
-			task := getConditionalBatchTestTask(t, ctx, eventRepo, pr.ID)
+			task := getConditionalTestTask(t, ctx, eventRepo, pr.ID)
 			assert.Nil(t, task.EventData.ConditionalAttentionState)
 			assert.Equal(t, rootID, task.ParentID.String)
 			updated, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
@@ -307,6 +339,294 @@ func TestConditionalBatchAttentionRecovery(t *testing.T) {
 	}
 }
 
+func TestConditionalInlineAttentionRecoveryAfterRestart(t *testing.T) {
+	pool, connection := startWorkflowTestDatabase(t)
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	requestRepo := pr_db.CreatePrRepo(pool, false)
+	eventRepo := new(events.PgEventRepo)
+	eventRepo.Pool = pool
+	pr, err := requestRepo.CreatePatronRequest(ctx, pr_db.CreatePatronRequestParams{
+		ID: uuid.NewString(), State: LenderStateCancelRequested, Side: SideLending,
+		CreatedAt: pgtype.Timestamp{Time: time.Now(), Valid: true}, StateModel: defaultStateModelName,
+		SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1"),
+		RequesterReqID: getDbText(uuid.NewString()), NeedsAttention: true, Language: pr_db.LANGUAGE, Items: []pr_db.PrItem{},
+	})
+	require.NoError(t, err)
+	started := make(chan struct{})
+	resume := make(chan struct{})
+	finishOldAction := sync.OnceFunc(func() { close(resume) })
+	defer finishOldAction()
+	creator := workflowLmsCreator(func(ctx common.ExtendedContext, _ string) (lms.LmsAdapter, error) {
+		close(started)
+		select {
+		case <-resume:
+		case <-ctx.Done():
+		}
+		return nil, errors.New("owner stopped before finalization")
+	})
+	mapping := ActionMappingService{
+		SMService: &StateModelService{stateMap: map[string]*proapi.StateModel{defaultStateModelName: conditionalCancellationModel(t)}},
+		lookupSettings: func(common.ExtendedContext, pr_db.PatronRequest) (workflowSettings, error) {
+			return workflowSettings{AutoAcceptCancellation: true}, nil
+		},
+	}
+	first := events.NewPostgresEventBus(eventRepo, connection)
+	firstCtx, stopFirst := context.WithCancel(ctx)
+	defer stopFirst()
+	require.NoError(t, first.Start(common.CreateExtCtxWithArgs(firstCtx, nil)))
+	actions := CreatePatronRequestActionService(requestRepo, nil, first, new(MockIso18626Handler), creator, nil, nil, nil)
+	actions.actionMappingService = mapping
+	done := make(chan error, 1)
+	go func() { done <- actions.RunAutoActionsOnStateEntry(ctx, pr, nil, "requester") }()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("conditional action did not start")
+	}
+	task := getConditionalTestTask(t, ctx, eventRepo, pr.ID)
+	require.Equal(t, events.EventStatusProcessing, task.EventStatus)
+	require.Equal(t, &pr.State, task.EventData.ConditionalAttentionState)
+	during, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
+	require.NoError(t, err)
+	require.False(t, during.NeedsAttention)
+	_, err = first.CompleteTask(task.ID, nil, events.EventStatusSuccess, events.SignalObservers)
+	require.ErrorIs(t, err, repo.ErrConditionalActionLeaseLost)
+	renewed, err := eventRepo.RenewConditionalActionLease(ctx, task.ID)
+	require.NoError(t, err)
+	require.Greater(t, time.Until(renewed), time.Duration(0))
+
+	// A crash can also leave a task between creation and handler start.
+	unstartedID := uuid.NewString()
+	require.NoError(t, eventRepo.WithTxFunc(ctx, func(tx events.EventRepo) error {
+		_, err := tx.SaveEvent(ctx, events.SaveEventParams{
+			ID: unstartedID, ParentID: task.ParentID, PatronRequestID: task.PatronRequestID,
+			Timestamp: pgtype.Timestamp{Time: time.Now(), Valid: true},
+			EventType: events.EventTypeTask, EventName: events.EventNameInvokeAction, EventStatus: events.EventStatusNew,
+			EventData: events.EventData{CommonEventData: task.EventData.CommonEventData, ConditionalAction: true},
+		})
+		if err != nil {
+			return err
+		}
+		return tx.CreateConditionalActionLease(ctx, unstartedID)
+	}))
+	stopFirst()
+	tag, err := pool.Exec(ctx, "UPDATE conditional_action_lease SET expires_at = clock_timestamp() WHERE event_id IN ($1, $2)", task.ID, unstartedID)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, tag.RowsAffected())
+	_, err = eventRepo.RenewConditionalActionLease(ctx, task.ID)
+	require.ErrorIs(t, err, pgx.ErrNoRows)
+
+	second := events.NewPostgresEventBus(eventRepo, connection)
+	second.HandleEventCreated(events.EventNameInvokeAction, events.HandlerRoleConsumer, func(common.ExtendedContext, events.Event) {
+		t.Error("an abandoned conditional task must not be replayed")
+	})
+	require.NoError(t, second.Start(ctx))
+	require.Eventually(t, func() bool {
+		abandoned, err := eventRepo.GetEvent(ctx, task.ID)
+		if err != nil || abandoned.EventStatus != events.EventStatusError {
+			return false
+		}
+		unstarted, err := eventRepo.GetEvent(ctx, unstartedID)
+		return err == nil && unstarted.EventStatus == events.EventStatusError
+	}, 5*time.Second, 10*time.Millisecond)
+	after, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
+	require.NoError(t, err)
+	assert.True(t, after.NeedsAttention)
+	assert.Equal(t, pr.State, after.State)
+	assert.Equal(t, string(LenderActionAcceptCancel), after.LastAction.String)
+	assert.Equal(t, string(events.EventStatusError), after.LastActionResult.String)
+	abandoned, err := eventRepo.GetEvent(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Nil(t, abandoned.EventData.ConditionalAttentionState)
+	require.NotNil(t, abandoned.ResultData.EventError)
+	assert.Equal(t, "conditional action interrupted", abandoned.ResultData.EventError.Message)
+
+	finishOldAction()
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, repo.ErrConditionalActionLeaseLost.Error())
+	case <-time.After(5 * time.Second):
+		t.Fatal("old task did not stop")
+	}
+	staffActions := CreatePatronRequestActionService(requestRepo, nil, second, new(MockIso18626Handler),
+		workflowLmsCreator(func(common.ExtendedContext, string) (lms.LmsAdapter, error) {
+			return lms.CreateLmsAdapterMockOK(), nil
+		}), nil, nil, nil)
+	staffActions.actionMappingService = mapping
+	manual := events.EventData{CommonEventData: events.CommonEventData{Action: ptr(LenderActionAcceptCancel), User: "staff"}}
+	manualID, err := second.CreateTask(pr.ID, events.EventNameInvokeAction, manual, events.EventDomainPatronRequest, nil, events.SignalInline)
+	require.NoError(t, err)
+	completed, err := staffActions.ProcessInvokeActionTask(ctx, events.Event{ID: manualID})
+	require.NoError(t, err)
+	assert.Equal(t, events.EventStatusSuccess, completed.EventStatus, "%+v", completed.ResultData.EventError)
+}
+
+func TestConditionalStateEntryRejectsChangedRequestTypes(t *testing.T) {
+	pool, connection := startWorkflowTestDatabase(t)
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	requestRepo := pr_db.CreatePrRepo(pool, false)
+	eventRepo := new(events.PgEventRepo)
+	eventRepo.Pool = pool
+	bus := events.NewPostgresEventBus(eventRepo, connection)
+	require.NoError(t, bus.Start(ctx))
+	for _, tc := range []struct {
+		name           string
+		serviceType    iso18626.TypeServiceType
+		requestType    *iso18626.TypeRequestType
+		reject         bool
+		editAfterFirst bool
+	}{
+		{name: "New changes to Retry", serviceType: iso18626.TypeServiceTypeLoan, requestType: ptr(iso18626.TypeRequestTypeRetry), reject: true},
+		{name: "Loan changes to Copy", serviceType: iso18626.TypeServiceTypeCopy, requestType: ptr(iso18626.TypeRequestTypeNew), reject: true},
+		{name: "omitted New is equivalent", serviceType: iso18626.TypeServiceTypeLoan},
+		{name: "Retry edit between actions", serviceType: iso18626.TypeServiceTypeLoan, requestType: ptr(iso18626.TypeRequestTypeRetry), reject: true, editAfterFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr, err := requestRepo.CreatePatronRequest(ctx, pr_db.CreatePatronRequestParams{
+				ID: uuid.NewString(), State: BorrowerStateNew, Side: SideBorrowing,
+				CreatedAt: pgtype.Timestamp{Time: time.Now(), Valid: true}, StateModel: defaultStateModelName,
+				SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1"),
+				RequesterReqID: getDbText(uuid.NewString()), NeedsAttention: true, Language: pr_db.LANGUAGE, Items: []pr_db.PrItem{},
+				IllRequest: iso18626.Request{ServiceInfo: &iso18626.ServiceInfo{
+					ServiceType: iso18626.TypeServiceTypeLoan, RequestType: ptr(iso18626.TypeRequestTypeNew),
+				}},
+			})
+			require.NoError(t, err)
+			model, err := LoadStateModelByName(defaultStateModelName)
+			require.NoError(t, err)
+			for i := range model.States {
+				state := &model.States[i]
+				if state.Side == proapi.REQUESTER && state.Name == string(pr.State) {
+					action := &(*state.Actions)[0]
+					require.Equal(t, string(BorrowerActionValidatePatron), action.Name)
+					action.Trigger = nil
+					action.AutoWhen = &proapi.AppliesTo{
+						RequestTypes: []proapi.StateModelRequestType{"New"},
+						IllConfig:    &proapi.WorkflowIllConfigCondition{AutoAcceptRetry: ptr(true)},
+					}
+					action.Transitions = nil // Stay in state so one lookup covers the entire action.
+					if tc.editAfterFirst {
+						(*state.Actions)[1].AutoWhen = action.AutoWhen
+					}
+				}
+			}
+			require.NoError(t, ValidateStateModel(model))
+			calls := 0
+			creator := workflowLmsCreator(func(common.ExtendedContext, string) (lms.LmsAdapter, error) {
+				calls++
+				return lms.CreateLmsAdapterMockOK(), nil
+			})
+			edit := func(ctx common.ExtendedContext, snapshot pr_db.PatronRequest) (pr_db.PatronRequest, error) {
+				snapshot.IllRequest.ServiceInfo = &iso18626.ServiceInfo{ServiceType: tc.serviceType, RequestType: tc.requestType}
+				return requestRepo.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(snapshot))
+			}
+			actionRepo := requestRepo
+			if tc.editAfterFirst {
+				actionRepo = &requestEditOnReload{PrRepo: requestRepo, edit: edit}
+			}
+			actions := CreatePatronRequestActionService(actionRepo, nil, bus, new(MockIso18626Handler), creator, nil, nil, nil)
+			lookups := 0
+			actions.actionMappingService = ActionMappingService{
+				SMService: &StateModelService{stateMap: map[string]*proapi.StateModel{defaultStateModelName: model}},
+				lookupSettings: func(ctx common.ExtendedContext, snapshot pr_db.PatronRequest) (workflowSettings, error) {
+					lookups++
+					if !tc.editAfterFirst {
+						// Commit the edit after the mapping selected the entry snapshot.
+						_, err := edit(ctx, snapshot)
+						require.NoError(t, err)
+					}
+					return workflowSettings{AutoAcceptRetry: true}, nil
+				},
+			}
+			err = actions.RunAutoActionsOnStateEntry(ctx, pr, nil, "staff")
+			task := getConditionalTestTask(t, ctx, eventRepo, pr.ID)
+			if tc.editAfterFirst {
+				assert.Equal(t, events.EventStatusSuccess, task.EventStatus)
+				recorded, err := eventRepo.GetPatronRequestEvents(ctx, pr.ID)
+				require.NoError(t, err)
+				require.Len(t, recorded, 3) // The entry notice and two tasks.
+				task = recorded[2]
+				require.NotNil(t, task.EventData.Action)
+				assert.Equal(t, BorrowerActionSkipPatronValidation, *task.EventData.Action)
+			}
+			assert.Equal(t, 1, lookups)
+			assert.Nil(t, task.EventData.ConditionalAttentionState)
+			after, loadErr := requestRepo.GetPatronRequestById(ctx, pr.ID)
+			require.NoError(t, loadErr)
+			assert.Equal(t, tc.requestType, after.IllRequest.ServiceInfo.RequestType)
+			assert.Equal(t, tc.serviceType, after.IllRequest.ServiceInfo.ServiceType)
+			if tc.reject {
+				require.ErrorContains(t, err, "failed to prepare conditional action")
+				assert.Equal(t, events.EventStatusError, task.EventStatus)
+				require.NotNil(t, task.ResultData.EventError)
+				assert.Contains(t, task.ResultData.EventError.Cause, "conditional action service or request type has changed")
+				if tc.editAfterFirst {
+					assert.Equal(t, 1, calls)
+					assert.Equal(t, string(BorrowerActionValidatePatron), after.LastAction.String)
+					assert.Equal(t, BorrowerStateNew, after.State)
+				} else {
+					assert.Zero(t, calls)
+					assert.True(t, after.NeedsAttention)
+					assert.False(t, after.LastAction.Valid)
+				}
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, 1, calls)
+				assert.Equal(t, events.EventStatusSuccess, task.EventStatus)
+			}
+		})
+	}
+}
+
+type requestEditOnReload struct {
+	pr_db.PrRepo
+	edit func(common.ExtendedContext, pr_db.PatronRequest) (pr_db.PatronRequest, error)
+}
+
+func (r *requestEditOnReload) GetPatronRequestById(ctx common.ExtendedContext, id string) (pr_db.PatronRequest, error) {
+	pr, err := r.PrRepo.GetPatronRequestById(ctx, id)
+	if err != nil {
+		return pr, err
+	}
+	return r.edit(ctx, pr)
+}
+
+type lostBatchCompletionReplyRepo struct {
+	events.EventRepo
+	requestID string
+	injected  atomic.Bool
+}
+
+type batchResultWithCustomData struct{ events.EventBus }
+
+func (b batchResultWithCustomData) ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data events.EventData, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
+	return b.EventBus.ProcessConditionalActionTask(ctx, requestID, parentID, data, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+		status, result := h(ctx, event)
+		if result != nil {
+			// A typed value may have a different field order when decoded as a map.
+			result.CustomData = map[string]any{"duplicateCheck": events.DuplicateCheck{Enabled: true}}
+		}
+		return status, result
+	})
+}
+
+func (r *lostBatchCompletionReplyRepo) WithTxFunc(ctx common.ExtendedContext, fn func(events.EventRepo) error) error {
+	if err := r.EventRepo.WithTxFunc(ctx, fn); err != nil {
+		return err
+	}
+	recorded, err := r.GetPatronRequestEvents(ctx, r.requestID)
+	if err != nil {
+		return err
+	}
+	for _, task := range recorded {
+		if task.EventName == events.EventNameInvokeAction && task.EventStatus == events.EventStatusSuccess &&
+			r.injected.CompareAndSwap(false, true) {
+			return errors.New("connection lost after batch child completed")
+		}
+	}
+	return nil
+}
+
 func queueConditionalBatchTestRun(t *testing.T, ctx common.ExtendedContext, pool *pgxpool.Pool, bus *events.PostgresEventBus, eventName events.EventName) string {
 	t.Helper()
 	id, err := events.WithContext(bus, ctx).CreateTask("", eventName, events.EventData{}, events.EventDomainScheduler, nil, events.SignalInline)
@@ -317,7 +637,7 @@ func queueConditionalBatchTestRun(t *testing.T, ctx common.ExtendedContext, pool
 	return id
 }
 
-func getConditionalBatchTestTask(t *testing.T, ctx common.ExtendedContext, eventRepo events.EventRepo, requestID string) events.Event {
+func getConditionalTestTask(t *testing.T, ctx common.ExtendedContext, eventRepo events.EventRepo, requestID string) events.Event {
 	t.Helper()
 	requestEvents, err := eventRepo.GetPatronRequestEvents(ctx, requestID)
 	require.NoError(t, err)

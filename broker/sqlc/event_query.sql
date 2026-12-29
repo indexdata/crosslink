@@ -28,6 +28,10 @@ WHERE id = $1
     FOR UPDATE
 LIMIT 1;
 
+-- name: MatchesEventResult :one
+SELECT (COALESCE(result_data, '{}'::jsonb) = sqlc.arg(expected)::jsonb)::boolean AS matches
+FROM event WHERE id = sqlc.arg(id);
+
 -- name: GetOlderIncompleteEvent :one
 WITH RECURSIVE ancestors AS (
     SELECT parent_id
@@ -314,6 +318,41 @@ WHERE event.id = expired.id;
 UPDATE event SET last_signal = $3, event_status = $2
 WHERE id = $1
 RETURNING sqlc.embed(event);
+
+-- name: CreateConditionalActionLease :exec
+INSERT INTO conditional_action_lease (event_id, expires_at)
+VALUES (sqlc.arg(event_id), clock_timestamp() + sqlc.arg(lease_duration)::interval);
+
+-- name: RenewConditionalActionLease :one
+WITH locked AS MATERIALIZED (
+    SELECT task.event_id, task.expires_at FROM conditional_action_lease AS task
+    WHERE task.event_id = sqlc.arg(event_id) FOR UPDATE
+)
+UPDATE conditional_action_lease AS lease
+SET expires_at = clock_timestamp() + sqlc.arg(lease_duration)::interval
+FROM locked
+WHERE lease.event_id = locked.event_id AND locked.expires_at > clock_timestamp()
+RETURNING lease.expires_at, clock_timestamp()::timestamptz AS database_now;
+
+-- name: ListExpiredConditionalActionLeases :many
+SELECT event_id FROM conditional_action_lease
+WHERE expires_at <= now()
+ORDER BY expires_at, event_id
+LIMIT sqlc.arg(batch_limit)::int;
+
+-- name: LockExpiredConditionalActionLease :one
+SELECT event_id FROM conditional_action_lease
+WHERE event_id = $1 AND expires_at <= clock_timestamp()
+FOR UPDATE SKIP LOCKED;
+
+-- name: ReleaseConditionalActionLease :exec
+DELETE FROM conditional_action_lease WHERE event_id = $1;
+
+-- name: RetireConditionalActionTask :exec
+UPDATE event
+SET event_status = 'ERROR', last_signal = '',
+    result_data = '{"eventError":{"Message":"conditional action interrupted","Cause":"The broker did not complete this task."}}'
+WHERE id = $1 AND event_status IN ('NEW', 'PROCESSING');
 
 -- name: GetLatestRequestEventByAction :one
 SELECT sqlc.embed(event) FROM event

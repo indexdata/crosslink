@@ -42,8 +42,8 @@ type EventBus interface {
 	ProcessTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
 	// ProcessExclusiveTask runs h only when no older incomplete task exists for the same domain object and event name.
 	ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
-	// ProcessExclusiveInlineTask processes a freshly created inline task and recovers its lifecycle writes without rerunning h.
-	ProcessExclusiveInlineTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
+	// ProcessConditionalActionTask runs a state-entry action inline with durable recovery and no replay.
+	ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data EventData, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
 	FindAncestor(descendant *Event, eventName EventName) *Event
 	GetLatestRequestEventByAction(ctx common.ExtendedContext, illTransId string, action string) (Event, error)
 }
@@ -88,7 +88,7 @@ func (p *PostgresEventBus) Start(ctx common.ExtendedContext) error {
 	}
 	if db, ok := p.repo.(*PgEventRepo); ok {
 		p.startBatchWorkers(db)
-		go db.recoverMessageConfirmations(p.ctx)
+		go db.recoverInlineTasks(p.ctx)
 	}
 	go p.listen(conn)
 	return nil
@@ -211,13 +211,17 @@ func triggerHandlers(eventCtx common.ExtendedContext, event Event, handlers []fu
 }
 
 func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data EventData, eventDomain EventDomain, parentId *string, target SignalTarget) (string, error) {
+	return p.createTask(p.ctx, classId, eventName, data, eventDomain, parentId, target, false)
+}
+
+func (p *PostgresEventBus) createTask(ctx common.ExtendedContext, classId string, eventName EventName, data EventData, eventDomain EventDomain, parentId *string, target SignalTarget, conditional bool) (string, error) {
 	illTransactionID, patronRequestID, err := eventParentIDs(classId, eventDomain)
 	if err != nil {
 		return "", err
 	}
 	id := uuid.New().String()
-	return id, p.repo.WithTxFunc(p.ctx, func(eventRepo EventRepo) error {
-		parent, err := batchParent(p.ctx, eventRepo, parentId)
+	return id, p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
+		parent, err := batchParent(ctx, eventRepo, parentId)
 		if err != nil {
 			return err
 		}
@@ -225,7 +229,11 @@ func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data 
 		if target == SignalInline {
 			lastSignal = ""
 		}
-		_, err = eventRepo.SaveEvent(p.ctx, SaveEventParams{
+		if conditional && repo.BatchWorker(ctx) != parent.WorkerEventID {
+			return repo.ErrBatchLeaseLost
+		}
+		data.ConditionalAction = conditional && parent.ID == ""
+		_, err = eventRepo.SaveEvent(ctx, SaveEventParams{
 			ID:               id,
 			IllTransactionID: illTransactionID,
 			Timestamp:        getPgNow(),
@@ -240,6 +248,9 @@ func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data 
 		if err != nil {
 			return err
 		}
+		if data.ConditionalAction {
+			return eventRepo.CreateConditionalActionLease(ctx, id)
+		}
 		if parent.ID != "" {
 			workerID := parent.WorkerEventID
 			// Directly queued children get independent leases. Inline work,
@@ -248,22 +259,22 @@ func (p *PostgresEventBus) CreateTask(classId string, eventName EventName, data 
 			if workerID == *parentId && (target == SignalConsumers || target == SignalAll) {
 				workerID = id
 			}
-			if err := eventRepo.(*PgEventRepo).addBatchEvent(p.ctx, id, parent.ID, workerID); err != nil {
+			if err := eventRepo.(*PgEventRepo).addBatchEvent(ctx, id, parent.ID, workerID); err != nil {
 				return err
 			}
 			if workerID == id {
 				if target == SignalAll {
-					if err := eventRepo.Notify(p.ctx, id, SignalTaskCreated, SignalObservers); err != nil {
+					if err := eventRepo.Notify(ctx, id, SignalTaskCreated, SignalObservers); err != nil {
 						return err
 					}
 				}
-				return eventRepo.Notify(p.ctx, id, SignalTaskCreated, SignalBatchWorkers)
+				return eventRepo.Notify(ctx, id, SignalTaskCreated, SignalBatchWorkers)
 			}
 		}
 		if target == SignalInline {
 			return nil
 		}
-		return eventRepo.Notify(p.ctx, id, SignalTaskCreated, target)
+		return eventRepo.Notify(ctx, id, SignalTaskCreated, target)
 	})
 }
 
@@ -328,6 +339,16 @@ func (p *PostgresEventBus) beginTask(ctx common.ExtendedContext, eventId string,
 		if _, err := lockOwnedBatchEvent(ctx, eventRepo, eventId); err != nil {
 			return err
 		}
+		inlineOwner := eventId != "" && repo.ConditionalActionTask(ctx) == eventId
+		if inlineOwner {
+			active, err := eventRepo.LockConditionalActionLease(ctx, eventId)
+			if err != nil {
+				return err
+			}
+			if !active {
+				return repo.ErrConditionalActionLeaseLost
+			}
+		}
 		var err error
 		event, err = eventRepo.GetEventForUpdate(ctx, eventId)
 		if err != nil {
@@ -335,6 +356,9 @@ func (p *PostgresEventBus) beginTask(ctx common.ExtendedContext, eventId string,
 		}
 		if event.EventType != EventTypeTask {
 			return fmt.Errorf("cannot begin task processing, event is not a TASK but %s", event.EventType)
+		}
+		if event.EventData.ConditionalAction && !inlineOwner {
+			return repo.ErrConditionalActionLeaseLost
 		}
 		if event.EventStatus != EventStatusNew {
 			return fmt.Errorf("cannot begin task processing, event is not in state NEW but %s", event.EventStatus)
@@ -359,10 +383,25 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 	defer cancel()
 	var event Event
 	err := p.repo.WithTxFunc(ctx, func(eventRepo EventRepo) error {
-		member, err := lockOwnedBatchEvent(ctx, eventRepo, eventId)
-		if err != nil {
-			return err
+		member, leaseErr := lockOwnedBatchEvent(ctx, eventRepo, eventId)
+		// A finished member retains its owner ID even after the active lease
+		// is released. Only that owner can recognize its committed result.
+		canRecognizeBatchCompletion := recoverInline && errors.Is(leaseErr, repo.ErrBatchLeaseLost) &&
+			member.Finished && member.WorkerEventID == repo.BatchWorker(ctx)
+		if leaseErr != nil && !canRecognizeBatchCompletion {
+			return leaseErr
 		}
+		inlineOwner := eventId != "" && repo.ConditionalActionTask(ctx) == eventId
+		if inlineOwner {
+			active, err := eventRepo.LockConditionalActionLease(ctx, eventId)
+			if err != nil {
+				return err
+			}
+			if !active {
+				leaseErr = repo.ErrConditionalActionLeaseLost
+			}
+		}
+		var err error
 		event, err = eventRepo.GetEventForUpdate(ctx, eventId)
 		if err != nil {
 			return err
@@ -370,9 +409,25 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		if event.EventType != EventTypeTask {
 			return fmt.Errorf("cannot complete task processing, event is not a TASK but %s", event.EventType)
 		}
+		if event.EventData.ConditionalAction && !inlineOwner {
+			return repo.ErrConditionalActionLeaseLost
+		}
 		if recoverInline && event.EventStatus == status {
 			// The previous completion may have committed even if the caller got an error.
-			return nil
+			expected := EventResult{}
+			if result != nil {
+				expected = *result
+			}
+			matches, err := eventRepo.MatchesEventResult(ctx, eventId, expected)
+			if err != nil {
+				return err
+			}
+			if matches {
+				return nil
+			}
+		}
+		if leaseErr != nil {
+			return leaseErr
 		}
 		canRetireUnstarted := recoverInline && event.EventStatus == EventStatusNew && status == EventStatusError
 		if event.EventStatus != EventStatusProcessing && !canRetireUnstarted {
@@ -385,21 +440,25 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		event.LastSignal = string(SignalTaskComplete)
 		if member.ID != "" {
 			event.LastSignal = ""
-			if event.EventData.ConditionalAttentionState != nil {
-				// If action finalization did not clear the marker, settle it before
-				// releasing ownership. This covers errors before finalization.
-				tx := eventRepo.(*PgEventRepo)
-				if err := tx.restoreBatchConditionalAttention(ctx, member.WorkerEventID, getPgText(&eventId)); err != nil {
-					return err
-				}
-				event.EventData.ConditionalAttentionState = nil
+		}
+		if event.EventData.ConditionalAttentionState != nil {
+			// Finalization and recovery settle attention before releasing ownership.
+			workerID := pgtype.Text{String: member.WorkerEventID, Valid: member.ID != ""}
+			if err := eventRepo.RestoreConditionalAttention(ctx, workerID, getPgText(&eventId)); err != nil {
+				return err
 			}
+			event.EventData.ConditionalAttentionState = nil
 		}
 		event, err = eventRepo.SaveEvent(ctx, SaveEventParams(event))
 		if err != nil {
 			return err
 		}
 		if member.ID == "" {
+			if inlineOwner {
+				if err := eventRepo.ReleaseConditionalActionLease(ctx, eventId); err != nil {
+					return err
+				}
+			}
 			return eventRepo.Notify(ctx, eventId, SignalTaskComplete, target)
 		}
 		if err := eventRepo.(*PgEventRepo).finishBatchEvent(ctx, eventId, member); err != nil {
@@ -443,7 +502,7 @@ func (p *PostgresEventBus) processTask(ctx common.ExtendedContext, event Event, 
 	}
 	if err != nil {
 		p.getEventContext(&inEvent).Logger().Warn("failed to start processing TASK event", "error", err, "eventName", inEvent.EventName)
-		if recoverInline && !errors.Is(err, repo.ErrBatchLeaseLost) {
+		if recoverInline && !errors.Is(err, repo.ErrBatchLeaseLost) && !errors.Is(err, repo.ErrConditionalActionLeaseLost) {
 			// Inline tasks have one caller. Close the task without running its action,
 			// whether the start transaction left the task NEW or PROCESSING.
 			status, result := NewErrorResult("inline task could not start", err.Error())
@@ -468,7 +527,7 @@ func (p *PostgresEventBus) processTask(ctx common.ExtendedContext, event Event, 
 	event, err = p.completeTask(ctx, inEvent.ID, result, status, target, false)
 	if err != nil {
 		p.getEventContext(&inEvent).Logger().Warn("failed to complete processing TASK event", "error", err, "eventName", inEvent.EventName)
-		if !recoverInline || errors.Is(err, repo.ErrBatchLeaseLost) {
+		if !recoverInline || errors.Is(err, repo.ErrBatchLeaseLost) || errors.Is(err, repo.ErrConditionalActionLeaseLost) {
 			return event, err
 		}
 		completed, retryErr := p.completeTask(ctx, inEvent.ID, result, status, target, true)
@@ -482,12 +541,6 @@ func (p *PostgresEventBus) processTask(ctx common.ExtendedContext, event Event, 
 
 func (p *PostgresEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
 	return p.processExclusiveTask(ctx, event, target, h, false)
-}
-
-// ProcessExclusiveInlineTask finalizes a task created for this invocation even
-// if its first start or completion write fails. The handler runs at most once.
-func (p *PostgresEventBus) ProcessExclusiveInlineTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
-	return p.processExclusiveTask(ctx, event, target, h, true)
 }
 
 func (p *PostgresEventBus) processExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult), recoverInline bool) (Event, error) {

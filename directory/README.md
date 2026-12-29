@@ -502,6 +502,13 @@ and `[]` for lists. An institution can replace an inherited
 `025_inheritance_off_values` before deploying; its down migration converts these
 values back to null.
 
+Set `illConfig.autoAcceptRetry` on the requesting institution or
+`illConfig.autoAcceptCancellation` on the supplying institution to enable the
+corresponding broker automation when the workflow supports it. Institutions
+inherit consortium values and branches inherit through their institution.
+An explicit `false` overrides an inherited `true`. Both settings default to
+`false` when unset throughout the hierarchy.
+
 Protected values: `fromAgencyAuthentication` is never inherited from an entry with
 a different tenant. A protected value is shown only to callers who may see
 sensitive fields on both the entry that stores it and the entry being read.

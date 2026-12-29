@@ -94,35 +94,46 @@ SET ill_request         = $3,
 WHERE id = $1 AND created_at = $2 AND (updated_at is null OR updated_at = $18)
 RETURNING sqlc.embed(patron_request);
 
--- name: SetBatchAttentionRecoveryState :execrows
+-- name: LockConditionalActionLease :one
+WITH locked AS MATERIALIZED (
+    SELECT expires_at FROM conditional_action_lease WHERE event_id = $1 FOR UPDATE
+)
+SELECT (expires_at > clock_timestamp())::boolean AS current FROM locked;
+
+-- name: SetConditionalAttentionRecoveryState :execrows
 -- The caller holds the worker row lock through the request write and commit.
 UPDATE event
 SET event_data = CASE WHEN sqlc.narg(recovery_state)::varchar IS NULL
     THEN event.event_data - 'conditionalAttentionState'
     ELSE jsonb_set(event.event_data, '{conditionalAttentionState}', to_jsonb(sqlc.narg(recovery_state)::varchar))
 END
-FROM batch_action_run_event AS task
-WHERE task.event_id = event.id
-  AND task.worker_event_id = sqlc.arg(worker_id)
-  AND NOT task.finished
-  AND event.id = sqlc.arg(task_id)
+WHERE event.id = sqlc.arg(task_id)
+  AND (sqlc.narg(worker_id)::varchar IS NULL OR EXISTS (
+      SELECT 1 FROM batch_action_run_event AS task
+      WHERE task.event_id = event.id AND task.worker_event_id = sqlc.narg(worker_id)
+        AND NOT task.finished
+  ))
   AND event.patron_request_id = sqlc.arg(request_id)
   AND event.event_name = 'invoke-action'
   AND event.event_status = 'PROCESSING';
 
--- name: RestoreBatchConditionalAttention :exec
+-- name: RestoreConditionalAttention :exec
 -- The caller owns the worker lease or holds the expired worker lock. Restore
 -- attention before marking the task finished, in the same transaction.
-WITH marked AS (
+WITH owned AS (
+    SELECT event_id
+    FROM batch_action_run_event
+    WHERE worker_event_id = sqlc.narg(worker_id)::varchar AND NOT finished
+      AND (sqlc.narg(task_id)::varchar IS NULL OR event_id = sqlc.narg(task_id))
+    UNION ALL
+    SELECT sqlc.narg(task_id)::varchar WHERE sqlc.narg(worker_id) IS NULL
+), marked AS (
     SELECT event.id, event.patron_request_id, event.timestamp,
            event.event_data->>'conditionalAttentionState' AS source_state,
            event.event_data->>'action' AS action
-    FROM batch_action_run_event AS task
-    JOIN event ON event.id = task.event_id
-    WHERE task.worker_event_id = sqlc.arg(worker_id)
-      AND NOT task.finished
-      AND (sqlc.narg(task_id)::varchar IS NULL OR task.event_id = sqlc.narg(task_id))
-      AND event.event_name = 'invoke-action'
+    FROM owned
+    JOIN event ON event.id = owned.event_id
+    WHERE event.event_name = 'invoke-action'
       AND event.event_status = 'PROCESSING'
       AND event.event_data ? 'conditionalAttentionState'
     FOR UPDATE OF event

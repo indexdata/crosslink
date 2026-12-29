@@ -1715,6 +1715,8 @@ components:
         includeReturnInfo: { type: [boolean, "null"] }
         includeVendorNote: { type: [boolean, "null"] }
         useOfferedCosts: { type: [boolean, "null"] }
+        autoAcceptRetry: { type: [boolean, "null"] }
+        autoAcceptCancellation: { type: [boolean, "null"] }
         noteFieldSeparator: { type: [string, "null"] }
         supplierPatronPattern: { type: [string, "null"] }
         requestIdPrefix: { type: [string, "null"], maxLength: 16, pattern: '^[A-Za-z0-9:-]*$' }
@@ -2370,6 +2372,12 @@ components:
         useOfferedCosts:
           type: boolean
           description: Whether deliveryCosts are transferred to offeredCosts for messages sent to this requester.
+        autoAcceptRetry:
+          type: boolean
+          description: Whether the broker automatically accepts supplier retry requests for this requester. Defaults to false when no value is configured or inherited.
+        autoAcceptCancellation:
+          type: boolean
+          description: Whether the broker automatically accepts requester cancellation requests for this supplier. Defaults to false when no value is configured or inherited.
         noteFieldSeparator:
           type: string
           description: Separator used between fields added to notes in messages sent to this entry.
@@ -2456,6 +2464,10 @@ components:
         includeVendorNote:
           type: [boolean, "null"]
         useOfferedCosts:
+          type: [boolean, "null"]
+        autoAcceptRetry:
+          type: [boolean, "null"]
+        autoAcceptCancellation:
           type: [boolean, "null"]
         noteFieldSeparator:
           type: [string, "null"]

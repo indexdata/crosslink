@@ -98,12 +98,12 @@ func selectStateModel(request iso18626.Request) (string, proapi.StateModelServic
 		// type based model selection was introduced. New ISO requests require
 		// serviceInfo and are selected by service type below.
 		if _, ok := stateModelsConfig.StateModels[defaultStateModelName]; ok {
-			return defaultStateModelName, proapi.Loan, nil
+			return defaultStateModelName, workflowServiceType(request), nil
 		}
 		return "", "", fmt.Errorf("cannot select state model without service info: default model not found")
 	}
 
-	serviceType := proapi.StateModelServiceType(request.ServiceInfo.ServiceType)
+	serviceType := workflowServiceType(request)
 	var matches []string
 	for name, stateModel := range stateModelsConfig.StateModels {
 		if stateModel.Selector != nil && slices.Contains(stateModel.Selector.ServiceType, serviceType) {

@@ -43,6 +43,7 @@ func TestProcessExclusiveTaskCompletesTaskWhenExclusivityCheckFails(t *testing.T
 }
 
 type exclusiveCheckErrorRepo struct {
+	EventRepo
 	event    Event
 	checkErr error
 }
@@ -55,10 +56,10 @@ func TestProcessExclusiveInlineTaskKeepsAlreadyCommittedCompletion(t *testing.T)
 	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
 	bus.ctx = ctx
 	calls := 0
-	event, err := bus.ProcessExclusiveInlineTask(ctx, repo.event, SignalConsumers, func(common.ExtendedContext, Event) (EventStatus, *EventResult) {
+	event, err := bus.processExclusiveTask(ctx, repo.event, SignalConsumers, func(common.ExtendedContext, Event) (EventStatus, *EventResult) {
 		calls++
 		return EventStatusSuccess, &EventResult{CommonEventData: CommonEventData{Note: "recorded result"}}
-	})
+	}, true)
 	assert.NoError(t, err)
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, 1, repo.completionSignals)
@@ -81,6 +82,10 @@ func (r *lostInlineCompletionReplyRepo) WithTxFunc(_ common.ExtendedContext, fn 
 		return errors.New("connection lost after task completion commit")
 	}
 	return nil
+}
+
+func (r *lostInlineCompletionReplyRepo) MatchesEventResult(_ common.ExtendedContext, id string, result EventResult) (bool, error) {
+	return r.event.ID == id && r.event.ResultData.Note == result.Note, nil
 }
 
 func (r *lostInlineCompletionReplyRepo) GetOlderIncompleteEvent(common.ExtendedContext, Event) (Event, error) {

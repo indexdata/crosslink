@@ -5732,8 +5732,12 @@ func (m *MockEventBus) ProcessExclusiveTask(ctx common.ExtendedContext, event ev
 	return event, nil
 }
 
-func (m *MockEventBus) ProcessExclusiveInlineTask(ctx common.ExtendedContext, event events.Event, target events.SignalTarget, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
-	return m.ProcessExclusiveTask(ctx, event, target, h)
+func (m *MockEventBus) ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data events.EventData, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
+	id, err := m.CreateTask(requestID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentID, events.SignalInline)
+	if err != nil {
+		return events.Event{}, err
+	}
+	return m.ProcessExclusiveTask(ctx, events.Event{ID: id, PatronRequestID: getDbText(requestID), EventData: data}, events.SignalConsumers, h)
 }
 
 func (m *MockEventBus) CreateTask(id string, eventName events.EventName, data events.EventData, eventClass events.EventDomain, parentId *string, target events.SignalTarget) (string, error) {

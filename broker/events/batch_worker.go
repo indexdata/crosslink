@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/indexdata/crosslink/broker/common"
-	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/repo"
 	"github.com/indexdata/go-utils/utils"
 	"github.com/jackc/pgx/v5"
@@ -152,42 +151,45 @@ func (p *PostgresEventBus) runBatchWorker(work context.Context, event Event, ini
 	go func() {
 		defer close(renewDone)
 		defer cancel()
-		renewInterval := leaseDuration / 3
-		retryInterval := min(time.Second, leaseDuration/10)
-		delay := renewInterval
-		expires := initial
-		for {
-			timer := time.NewTimer(min(delay, time.Until(expires)))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
-
-			if ctx.Err() != nil || time.Until(expires) <= 0 {
-				return
-			}
-			renewCtx, stop := context.WithDeadline(ctx, expires)
-			renewed, err := renew(renewCtx)
-			stop()
-			if ctx.Err() != nil || time.Until(expires) <= 0 || errors.Is(err, pgx.ErrNoRows) {
-				return
-			}
-			if err != nil {
-				workerCtx.Logger().Warn("retrying batch worker lease renewal", "error", err)
-				delay = retryInterval
-				continue
-			}
-			expires = renewed
-			delay = renewInterval
-		}
+		keepWorkerLease(workerCtx, initial, leaseDuration, renew)
 	}()
 
 	handlers := p.getHandlers(SignalTaskCreated, HandlerRoleConsumer, event.EventName)
 	triggerHandlers(workerCtx, event, handlers, SignalTaskCreated)
 	cancel()
 	<-renewDone
+}
+
+func keepWorkerLease(ctx common.ExtendedContext, expires time.Time, leaseDuration time.Duration, renew func(context.Context) (time.Time, error)) {
+	renewInterval := leaseDuration / 3
+	retryInterval := min(time.Second, leaseDuration/10)
+	delay := renewInterval
+	for {
+		timer := time.NewTimer(min(delay, time.Until(expires)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+
+		if ctx.Err() != nil || time.Until(expires) <= 0 {
+			return
+		}
+		renewCtx, stop := context.WithDeadline(ctx, expires)
+		renewed, err := renew(renewCtx)
+		stop()
+		if ctx.Err() != nil || time.Until(expires) <= 0 || errors.Is(err, pgx.ErrNoRows) {
+			return
+		}
+		if err != nil {
+			ctx.Logger().Warn("retrying worker lease renewal", "error", err)
+			delay = retryInterval
+			continue
+		}
+		expires = renewed
+		delay = renewInterval
+	}
 }
 
 func (r *PgEventRepo) renewBatchWorkerLease(ctx context.Context, eventID string, lease time.Duration) (time.Time, error) {
@@ -287,7 +289,7 @@ func (r *PgEventRepo) expireBatchWorker(ctx common.ExtendedContext, workerID, ru
 		} else if err != nil {
 			return err
 		}
-		if err := tx.restoreBatchConditionalAttention(ctx, workerID, pgtype.Text{}); err != nil {
+		if err := tx.RestoreConditionalAttention(ctx, getPgText(&workerID), pgtype.Text{}); err != nil {
 			return err
 		}
 		if err := tx.queries.FinishAbandonedWorkerEvents(ctx, tx.Tx, workerID); err != nil {
@@ -375,15 +377,4 @@ func (r *PgEventRepo) finishBatchRunIfIdle(ctx common.ExtendedContext, run Batch
 		return err
 	}
 	return r.queries.FinishBatchRun(ctx, r.Tx, run.ID)
-}
-
-func (r *PgEventRepo) restoreBatchConditionalAttention(ctx common.ExtendedContext, workerID string, taskID pgtype.Text) error {
-	queries := pr_db.Queries{}
-	if err := queries.RestoreBatchConditionalAttention(ctx, r.Tx, pr_db.RestoreBatchConditionalAttentionParams{
-		WorkerID: workerID,
-		TaskID:   taskID,
-	}); err != nil {
-		return fmt.Errorf("restore staff attention for conditional batch actions: %w", err)
-	}
-	return nil
 }

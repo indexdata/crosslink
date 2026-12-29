@@ -1,7 +1,6 @@
 package prservice
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -22,8 +21,8 @@ type workflowContext struct {
 }
 
 type workflowSettings struct {
-	AutoAcceptRetry        bool `json:"autoAcceptRetry"`
-	AutoAcceptCancellation bool `json:"autoAcceptCancellation"`
+	AutoAcceptRetry        bool
+	AutoAcceptCancellation bool
 }
 
 var workflowSettingCombinations = [...]workflowSettings{
@@ -78,6 +77,13 @@ func matchesServiceType(types []proapi.StateModelServiceType, serviceType proapi
 	return types == nil || slices.Contains(types, serviceType)
 }
 
+func workflowServiceType(request iso18626.Request) proapi.StateModelServiceType {
+	if request.ServiceInfo == nil {
+		return proapi.Loan
+	}
+	return proapi.StateModelServiceType(request.ServiceInfo.ServiceType)
+}
+
 func workflowRequestType(request iso18626.Request) proapi.StateModelRequestType {
 	if request.ServiceInfo != nil && request.ServiceInfo.RequestType != nil {
 		return proapi.StateModelRequestType(*request.ServiceInfo.RequestType)
@@ -110,15 +116,10 @@ func cachedWorkflowSettings(cache WorkflowPeerCache, directory adapter.Directory
 			return settings, nil
 		}
 
-		// Project the resolved Directory contract onto the registered, typed fields.
-		// Directory adds the individual properties with the workflows that use them.
-		data, err := json.Marshal(peers[0].CustomData.IllConfig)
-		if err != nil {
-			return settings, fmt.Errorf("encode resolved workflow ILL settings: %w", err)
-		}
-		if err := json.Unmarshal(data, &settings); err != nil {
-			return settings, fmt.Errorf("decode resolved workflow ILL settings: %w", err)
-		}
-		return settings, nil
+		config := peers[0].CustomData.IllConfig
+		return workflowSettings{
+			AutoAcceptRetry:        config.AutoAcceptRetry != nil && *config.AutoAcceptRetry,
+			AutoAcceptCancellation: config.AutoAcceptCancellation != nil && *config.AutoAcceptCancellation,
+		}, nil
 	}
 }

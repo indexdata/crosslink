@@ -63,20 +63,27 @@ func TestWorkflowConditionValidationRejectsInvalidCriteria(t *testing.T) {
 }
 
 func TestWorkflowSettingsLookupUsesLocalSide(t *testing.T) {
-	for _, side := range []pr_db.PatronRequestSide{SideBorrowing, SideLending} {
-		t.Run(string(side), func(t *testing.T) {
-			peerCache := &workflowPeerCacheStub{peer: ill_db.Peer{CustomData: dirapi.Entry{
-				IllConfig: &dirapi.IllConfig{IncludeSupplierInfo: ptr(true)},
-			}}}
-			request := pr_db.PatronRequest{Side: side, RequesterSymbol: getDbText("ISIL:requester"), SupplierSymbol: getDbText("ISIL:supplier")}
+	for _, tc := range []struct {
+		name   string
+		side   pr_db.PatronRequestSide
+		symbol string
+		config *dirapi.IllConfig
+		want   workflowSettings
+	}{
+		{"requester retry enabled", SideBorrowing, "ISIL:requester",
+			&dirapi.IllConfig{AutoAcceptRetry: ptr(true), AutoAcceptCancellation: ptr(false)}, workflowSettings{AutoAcceptRetry: true}},
+		{"supplier cancellation enabled", SideLending, "ISIL:supplier",
+			&dirapi.IllConfig{AutoAcceptRetry: ptr(false), AutoAcceptCancellation: ptr(true)}, workflowSettings{AutoAcceptCancellation: true}},
+		{"settings omitted", SideBorrowing, "ISIL:requester", &dirapi.IllConfig{IncludeSupplierInfo: ptr(true)}, workflowSettings{}},
+		{"no ILL configuration", SideLending, "ISIL:supplier", nil, workflowSettings{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peerCache := &workflowPeerCacheStub{peer: ill_db.Peer{CustomData: dirapi.Entry{IllConfig: tc.config}}}
+			request := pr_db.PatronRequest{Side: tc.side, RequesterSymbol: getDbText("ISIL:requester"), SupplierSymbol: getDbText("ISIL:supplier")}
 			settings, err := cachedWorkflowSettings(peerCache, nil)(appCtx, request)
 			require.NoError(t, err)
-			assert.Equal(t, workflowSettings{}, settings)
-			if side == SideBorrowing {
-				assert.Equal(t, []string{"ISIL:requester"}, peerCache.symbols)
-			} else {
-				assert.Equal(t, []string{"ISIL:supplier"}, peerCache.symbols)
-			}
+			assert.Equal(t, tc.want, settings)
+			assert.Equal(t, []string{tc.symbol}, peerCache.symbols)
 		})
 	}
 }
