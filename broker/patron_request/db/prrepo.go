@@ -26,6 +26,7 @@ type PrRepo interface {
 	ListPatronRequestsSearchView(ctx common.ExtendedContext, args ListPatronRequestsParams, pgcql pgcql.Query) ([]PatronRequestSearchView, int64, error)
 	GetPatronRequestsFacets(ctx common.ExtendedContext, facetFields []string, pgcql pgcql.Query) ([]Facet, error)
 	UpdatePatronRequest(ctx common.ExtendedContext, params UpdatePatronRequestParams) (PatronRequest, error)
+	SetBatchAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error
 	UpdatePatronRequestInternalNote(ctx common.ExtendedContext, id string, internalNote pgtype.Text) error
 	CreatePatronRequest(ctx common.ExtendedContext, params CreatePatronRequestParams) (PatronRequest, error)
 	DeletePatronRequest(ctx common.ExtendedContext, id string) error
@@ -260,6 +261,34 @@ func patronRequestFromSearchView(v PatronRequestSearchView) PatronRequest {
 func (r *PgPrRepo) UpdatePatronRequest(ctx common.ExtendedContext, params UpdatePatronRequestParams) (PatronRequest, error) {
 	row, err := r.queries.UpdatePatronRequest(ctx, r.GetConnOrTx(), params)
 	return row.PatronRequest, err
+}
+
+// SetBatchAttentionRecoveryState arms or clears attention recovery in the same
+// transaction as the request update. The worker must still own the task.
+func (r *PgPrRepo) SetBatchAttentionRecoveryState(ctx common.ExtendedContext, taskID, requestID string, state *PatronRequestState) error {
+	if r.Tx == nil {
+		return errors.New("batch attention recovery requires a request transaction")
+	}
+	workerID := repo.BatchWorker(ctx)
+	if err := repo.LockBatchWorker(ctx, r.Tx, workerID); err != nil {
+		return err
+	}
+	params := SetBatchAttentionRecoveryStateParams{
+		WorkerID:  workerID,
+		TaskID:    taskID,
+		RequestID: pgtype.Text{String: requestID, Valid: true},
+	}
+	if state != nil {
+		params.RecoveryState = pgtype.Text{String: string(*state), Valid: true}
+	}
+	count, err := r.queries.SetBatchAttentionRecoveryState(ctx, r.Tx, params)
+	if err != nil {
+		return fmt.Errorf("write batch attention recovery state: %w", err)
+	}
+	if count == 0 {
+		return repo.ErrBatchLeaseLost
+	}
+	return nil
 }
 
 func (r *PgPrRepo) UpdatePatronRequestInternalNote(ctx common.ExtendedContext, id string, internalNote pgtype.Text) error {

@@ -64,6 +64,7 @@ sql:
     schema:
       - "ill_schema.sql"
       - "pr_schema.sql"
+      - "event_schema.sql"
     gen:
       go:
         package: "pr_db"

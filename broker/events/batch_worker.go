@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/indexdata/crosslink/broker/common"
+	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/repo"
 	"github.com/indexdata/go-utils/utils"
 	"github.com/jackc/pgx/v5"
@@ -286,6 +287,9 @@ func (r *PgEventRepo) expireBatchWorker(ctx common.ExtendedContext, workerID, ru
 		} else if err != nil {
 			return err
 		}
+		if err := tx.restoreBatchConditionalAttention(ctx, workerID, pgtype.Text{}); err != nil {
+			return err
+		}
 		if err := tx.queries.FinishAbandonedWorkerEvents(ctx, tx.Tx, workerID); err != nil {
 			return err
 		}
@@ -327,7 +331,7 @@ func batchParent(ctx common.ExtendedContext, eventRepo EventRepo, parentID *stri
 	if parent.CompletedAt.Valid || parent.Finished {
 		return parent, repo.ErrBatchLeaseLost
 	}
-	return parent, tx.lockBatchWorker(ctx, parent.WorkerEventID)
+	return parent, repo.LockBatchWorker(ctx, tx.Tx, parent.WorkerEventID)
 }
 
 func (r *PgEventRepo) addBatchEvent(ctx common.ExtendedContext, id, runID, workerID string) error {
@@ -351,7 +355,7 @@ func lockOwnedBatchEvent(ctx common.ExtendedContext, eventRepo EventRepo, id str
 	if member.Finished || member.WorkerEventID != repo.BatchWorker(ctx) {
 		return member, repo.ErrBatchLeaseLost
 	}
-	return member, tx.lockBatchWorker(ctx, member.WorkerEventID)
+	return member, repo.LockBatchWorker(ctx, tx.Tx, member.WorkerEventID)
 }
 
 func (r *PgEventRepo) finishBatchEvent(ctx common.ExtendedContext, id string, member lockedBatchEvent) error {
@@ -373,14 +377,13 @@ func (r *PgEventRepo) finishBatchRunIfIdle(ctx common.ExtendedContext, run Batch
 	return r.queries.FinishBatchRun(ctx, r.Tx, run.ID)
 }
 
-// lockBatchWorker holds the lease through the event bus transaction's commit.
-func (r *PgEventRepo) lockBatchWorker(ctx context.Context, id string) error {
-	var current bool
-	if err := r.Tx.QueryRow(ctx, "SELECT lock_batch_worker($1)", id).Scan(&current); err != nil {
-		return fmt.Errorf("check batch worker lease: %w", err)
-	}
-	if !current {
-		return repo.ErrBatchLeaseLost
+func (r *PgEventRepo) restoreBatchConditionalAttention(ctx common.ExtendedContext, workerID string, taskID pgtype.Text) error {
+	queries := pr_db.Queries{}
+	if err := queries.RestoreBatchConditionalAttention(ctx, r.Tx, pr_db.RestoreBatchConditionalAttentionParams{
+		WorkerID: workerID,
+		TaskID:   taskID,
+	}); err != nil {
+		return fmt.Errorf("restore staff attention for conditional batch actions: %w", err)
 	}
 	return nil
 }

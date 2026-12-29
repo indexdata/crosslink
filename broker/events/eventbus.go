@@ -385,6 +385,15 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 		event.LastSignal = string(SignalTaskComplete)
 		if member.ID != "" {
 			event.LastSignal = ""
+			if event.EventData.ConditionalAttentionState != nil {
+				// If action finalization did not clear the marker, settle it before
+				// releasing ownership. This covers errors before finalization.
+				tx := eventRepo.(*PgEventRepo)
+				if err := tx.restoreBatchConditionalAttention(ctx, member.WorkerEventID, getPgText(&eventId)); err != nil {
+					return err
+				}
+				event.EventData.ConditionalAttentionState = nil
+			}
 		}
 		event, err = eventRepo.SaveEvent(ctx, SaveEventParams(event))
 		if err != nil {

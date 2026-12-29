@@ -218,6 +218,40 @@ func TestWorkflowSettingsChangeRequiresRecoveryFromUnconditionalState(t *testing
 	})
 }
 
+func TestWorkflowSettingsRecoveryRequiresExitAvailableAfterEntry(t *testing.T) {
+	const source = `{"name":"example","states":[
+		{"name":"NEW","side":"REQUESTER","initial":true,"actions":[
+			{"name":"close-request","appliesTo":{"illConfig":{"autoAcceptRetry":true}},"transitions":{"success":"MANUALLY_CLOSED"}},
+			{"name":"validate-patron","appliesTo":{"illConfig":{"autoAcceptRetry":false}},"transitions":{"success":"VALIDATED"}}
+		]},
+		{"name":"VALIDATED","side":"REQUESTER","actions":[
+			{"name":"close-request","transitions":{"success":"MANUALLY_CLOSED"}}
+		]},
+		{"name":"MANUALLY_CLOSED","side":"REQUESTER","terminal":true}
+	]}`
+	for _, tc := range []struct {
+		name    string
+		trigger proapi.ModelActionTrigger
+		wantErr bool
+	}{
+		{"entry-only automatic exit", proapi.Auto, true},
+		{"manual exit", proapi.Manual, false},
+		{"scheduled exit", proapi.Background, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var model proapi.StateModel
+			require.NoError(t, json.Unmarshal([]byte(source), &model))
+			(*model.States[0].Actions)[1].Trigger = &tc.trigger
+			err := ValidateStateModel(&model)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "state NEW side REQUESTER can lose all exits")
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestWorkflowSettingsChangeRetainsEligibleManualExit(t *testing.T) {
 	const source = `{"name":"example","states":[
 		{"name":"NEW","side":"REQUESTER","initial":true,"actions":[

@@ -100,6 +100,8 @@ const (
 type EventData struct {
 	CommonEventData
 	CustomData map[string]any `json:"customData,omitempty"`
+	// ConditionalAttentionState is set while this batch task owns attention recovery.
+	ConditionalAttentionState *pr_db.PatronRequestState `json:"conditionalAttentionState,omitempty"`
 }
 
 type CommonEventData struct {

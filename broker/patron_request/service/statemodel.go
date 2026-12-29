@@ -265,7 +265,11 @@ func hasWorkflowExit(mapping *ActionMapping, pr pr_db.PatronRequest) bool {
 		return true
 	}
 	config, _ := mapping.getStateConfig(pr)
-	for action := range config.actions {
+	for action, declaration := range config.actions {
+		// Recovery is evaluated for requests already in the state.
+		if declaration.Trigger != nil && *declaration.Trigger == proapi.Auto {
+			continue
+		}
 		for _, outcome := range []string{ActionOutcomeSuccess, ActionOutcomeReview, ActionOutcomeFailure} {
 			if target, ok := mapping.GetActionTransition(pr, action, outcome); ok && target != pr.State {
 				return true

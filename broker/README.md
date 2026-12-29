@@ -684,9 +684,9 @@ resolved Directory ILL configuration for borrowing and the local supplier's for
 lending through the peer cache. Each boolean defaults to `false` when absent
 and is compared exactly when specified in the condition. The broker validates
 model transitions across supported service types, request types, and setting
-values. An existing request keeps an eligible exit or a manual-close target
-after a settings edit. Edits to the service type or request type must preserve
-the request's current state.
+values. Recovery validation counts eligible manual actions, scheduled actions,
+message events, and manual-close targets after a settings edit. Edits to the
+service type or request type must preserve the request's current state.
 
 Only state entry evaluates conditional automation for execution. The condition
 belongs to the staff action's existing declaration and requires a manual or
@@ -694,6 +694,9 @@ omitted trigger. While the action runs, the request leaves the staff attention
 queue. The action event records the system actor and links to the event that
 caused state entry. Failure restores attention and allows staff recovery. The
 broker retries a failed task completion write using the original action result.
+If a batch worker is abandoned during a conditional action, lease recovery
+restores attention for the request in its recorded state when it retires the
+task. A completed action clears that recovery record with its request update.
 
 For CROSSLINK-374, the new-request notification applies to `New`, including
 omitted request types and staff rerequests. Both manual and automatic acceptance
