@@ -94,6 +94,75 @@ SET ill_request         = $3,
 WHERE id = $1 AND created_at = $2 AND (updated_at is null OR updated_at = $18)
 RETURNING sqlc.embed(patron_request);
 
+-- name: LockConditionalActionLease :one
+WITH locked AS MATERIALIZED (
+    SELECT expires_at FROM conditional_action_lease WHERE event_id = $1 FOR UPDATE
+)
+SELECT (expires_at > clock_timestamp())::boolean AS current FROM locked;
+
+-- name: SetConditionalAttentionRecoveryState :execrows
+-- The caller holds the worker row lock through the request write and commit.
+UPDATE event
+SET event_data = CASE WHEN sqlc.narg(recovery_state)::varchar IS NULL
+    THEN event.event_data - 'conditionalAttentionState' - 'conditionalAttentionTypes'
+    ELSE jsonb_set(event.event_data, '{conditionalAttentionState}', to_jsonb(sqlc.narg(recovery_state)::varchar))
+END
+WHERE event.id = sqlc.arg(task_id)
+  AND (sqlc.narg(worker_id)::varchar IS NULL OR EXISTS (
+      SELECT 1 FROM batch_action_run_event AS task
+      WHERE task.event_id = event.id AND task.worker_event_id = sqlc.narg(worker_id)
+        AND NOT task.finished
+  ))
+  AND event.patron_request_id = sqlc.arg(request_id)
+  AND event.event_name = 'invoke-action'
+  AND event.event_status = 'PROCESSING';
+
+-- name: RestoreConditionalAttention :exec
+-- The caller owns the worker lease or holds the expired worker lock. Restore
+-- attention before marking the task finished, in the same transaction.
+WITH owned AS (
+    SELECT event_id
+    FROM batch_action_run_event
+    WHERE worker_event_id = sqlc.narg(worker_id)::varchar AND NOT finished
+      AND (sqlc.narg(task_id)::varchar IS NULL OR event_id = sqlc.narg(task_id))
+    UNION ALL
+    SELECT sqlc.narg(task_id)::varchar WHERE sqlc.narg(worker_id) IS NULL
+), marked AS (
+    SELECT event.id, event.patron_request_id, event.timestamp,
+           event.event_data->>'conditionalAttentionState' AS source_state,
+           event.event_data->>'action' AS action,
+           event.event_data->'conditionalAttentionTypes' AS request_types
+    FROM owned
+    JOIN event ON event.id = owned.event_id
+    WHERE event.event_name = 'invoke-action'
+      AND event.event_status IN ('NEW', 'PROCESSING')
+      AND event.event_data ? 'conditionalAttentionState'
+    FOR UPDATE OF event
+), cleared AS (
+    UPDATE event SET event_data = event.event_data - 'conditionalAttentionState' - 'conditionalAttentionTypes'
+    FROM marked WHERE event.id = marked.id
+    RETURNING marked.*
+), recovery AS (
+    SELECT DISTINCT ON (patron_request_id, source_state, request_types) patron_request_id, source_state, action, request_types
+    FROM cleared
+    ORDER BY patron_request_id, source_state, request_types, timestamp DESC, id DESC
+)
+UPDATE patron_request AS request
+SET needs_attention = TRUE,
+    last_action = recovery.action,
+    last_action_outcome = 'failure',
+    last_action_result = 'ERROR',
+    updated_at = now()
+FROM recovery
+WHERE request.id = recovery.patron_request_id
+  AND request.state = recovery.source_state
+  AND (recovery.request_types IS NULL OR (
+      recovery.request_types->>'serviceType' = COALESCE(request.ill_request #>> '{serviceInfo,serviceType}', 'Loan')
+      AND recovery.request_types->>'requestType' = COALESCE(request.ill_request #>> '{serviceInfo,requestType}', 'New')
+  ))
+  AND NOT request.terminal_state
+  AND NOT request.needs_attention;
+
 -- name: CreatePatronRequest :one
 INSERT INTO patron_request (id, created_at, ill_request, state, side, patron, requester_symbol, supplier_symbol, tenant, requester_req_id, needs_attention, last_action, last_action_outcome, last_action_result, items, language, terminal_state, updated_at, ill_response, internal_note, next_req_id, prev_req_id, retry_bib_info, state_model, requester_pickup_location_id, cancellation_reason, due_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27)

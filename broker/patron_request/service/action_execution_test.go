@@ -12,11 +12,145 @@ import (
 	"github.com/indexdata/crosslink/broker/lms"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
+	"github.com/indexdata/crosslink/iso18626"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+func conditionalCancellationModel(t *testing.T) *proapi.StateModel {
+	t.Helper()
+	model, err := LoadStateModelByName(defaultStateModelName)
+	require.NoError(t, err)
+	for i := range model.States {
+		state := &model.States[i]
+		if state.Side == proapi.SUPPLIER && state.Name == string(LenderStateCancelRequested) {
+			(*state.Actions)[0].AutoWhen = &proapi.AppliesTo{
+				IllConfig: &proapi.WorkflowIllConfigCondition{AutoAcceptCancellation: ptr(true)},
+			}
+		}
+	}
+	require.NoError(t, ValidateStateModel(model))
+	return model
+}
+
+func TestConditionalStateEntryActionAndManualRecovery(t *testing.T) {
+	model := conditionalCancellationModel(t)
+	for _, tc := range []struct {
+		name         string
+		actionErr    error
+		createErr    error
+		initialEntry bool
+	}{
+		{name: "automatic success"},
+		{name: "initial entry has a parent", initialEntry: true},
+		{name: "automatic failure", actionErr: errors.New("LMS unavailable")},
+		{name: "task creation failure", createErr: errors.New("event repository unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := pr_db.PatronRequest{
+				ID: patronRequestId, State: LenderStateCancelRequested, Side: SideLending,
+				SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1"), RequesterReqID: getDbText("req-1"),
+				IllRequest: iso18626.Request{Header: iso18626.Header{RequestingAgencyRequestId: "req-1"}}, NeedsAttention: true,
+			}
+			requestRepo := &workflowAttentionRepo{MockPrRepo: MockPrRepo{savedPr: pr}}
+			bus := &workflowActionBus{MockEventBus: MockEventBus{createTaskErr: tc.createErr}}
+			creator := new(MockLmsCreator)
+			lmsAdapter := lms.CreateLmsAdapterMockOK()
+			if tc.createErr == nil {
+				creator.On("GetAdapter", "ISIL:SUP1").Run(func(_ mock.Arguments) {
+					assert.False(t, requestRepo.savedPr.NeedsAttention, "running action is out of the attention queue")
+				}).Return(lmsAdapter, tc.actionErr).Once()
+			}
+			requestRepo.On("GetItemsByPrId", pr.ID).Return([]pr_db.Item{}, nil)
+
+			enabled := false
+			svc := CreatePatronRequestActionService(requestRepo, new(IllRepoMock), bus, new(MockIso18626Handler), creator, new(EmailSenderMock), nil, nil)
+			svc.actionMappingService = ActionMappingService{
+				SMService: &StateModelService{stateMap: map[string]*proapi.StateModel{defaultStateModelName: model}},
+				lookupSettings: func(common.ExtendedContext, pr_db.PatronRequest) (workflowSettings, error) {
+					return workflowSettings{AutoAcceptCancellation: enabled}, nil
+				},
+			}
+
+			parent := ptr("incoming-cancellation")
+			if tc.initialEntry {
+				parent = nil
+			}
+			require.NoError(t, svc.RunAutoActionsOnStateEntry(appCtx, pr, parent, "requester"))
+			require.Empty(t, bus.createdTaskData)
+			enabled = true
+			mapping, err := svc.actionMappingService.ForRequest(appCtx, pr)
+			require.NoError(t, err)
+			assert.True(t, mapping.IsActionAvailable(pr, LenderActionAcceptCancel))
+			assert.Empty(t, bus.createdTaskData, "editing a setting and reading actions does not schedule automation")
+			assert.True(t, requestRepo.savedPr.NeedsAttention)
+
+			err = svc.RunAutoActionsOnStateEntry(appCtx, pr, parent, "requester")
+			require.Len(t, bus.createdTaskData, 1)
+			assert.Equal(t, workflowSystemUser, bus.createdTaskData[0].User)
+			assert.Equal(t, LenderActionAcceptCancel, *bus.createdTaskData[0].Action)
+			if tc.initialEntry {
+				require.NotEmpty(t, bus.createdNoticeNames)
+				assert.Equal(t, events.EventNamePatronRequestStateEntry, bus.createdNoticeNames[0])
+				assert.Equal(t, []string{pr.ID}, bus.parents)
+			} else {
+				assert.Equal(t, []string{*parent}, bus.parents)
+			}
+			if tc.actionErr != nil || tc.createErr != nil {
+				require.Error(t, err)
+				assert.Equal(t, LenderStateCancelRequested, requestRepo.savedPr.State)
+				assert.True(t, requestRepo.savedPr.NeedsAttention)
+				assert.Equal(t, string(LenderActionAcceptCancel), requestRepo.savedPr.LastAction.String)
+				assert.True(t, mapping.IsActionAvailable(requestRepo.savedPr, LenderActionAcceptCancel))
+				creator.On("GetAdapter", "ISIL:SUP1").Return(lmsAdapter, nil).Once()
+				action := LenderActionAcceptCancel
+				status, _ := svc.handleInvokeAction(appCtx, events.Event{PatronRequestID: getDbText(pr.ID), EventData: events.EventData{
+					CommonEventData: events.CommonEventData{Action: &action, User: "staff"},
+				}})
+				assert.Equal(t, events.EventStatusSuccess, status)
+				assert.Len(t, bus.createdTaskData, 1)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, LenderStateCancelled, requestRepo.savedPr.State)
+			assert.False(t, requestRepo.savedPr.NeedsAttention)
+			creator.AssertExpectations(t)
+		})
+	}
+}
+
+type workflowAttentionRepo struct {
+	MockPrRepo
+}
+
+func (r *workflowAttentionRepo) WithTxFunc(_ common.ExtendedContext, fn func(pr_db.PrRepo) error) error {
+	return fn(r)
+}
+
+func (r *workflowAttentionRepo) GetPatronRequestByIdForUpdate(_ common.ExtendedContext, _ string) (pr_db.PatronRequest, error) {
+	return r.savedPr, nil
+}
+
+type workflowActionBus struct {
+	MockEventBus
+	parents []string
+}
+
+func (b *workflowActionBus) ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data events.EventData, h func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult)) (events.Event, error) {
+	if parentID != nil {
+		b.parents = append(b.parents, *parentID)
+	}
+	return b.MockEventBus.ProcessConditionalActionTask(ctx, requestID, parentID, data, h)
+}
+
+func (b *workflowActionBus) CreateTask(id string, name events.EventName, data events.EventData, domain events.EventDomain, parent *string, target events.SignalTarget) (string, error) {
+	if parent != nil {
+		b.parents = append(b.parents, *parent)
+	}
+	return b.MockEventBus.CreateTask(id, name, data, domain, parent, target)
+}
 
 func TestRunAutoActionsUsesPersistedContinuationDecision(t *testing.T) {
 	for _, tc := range []struct {

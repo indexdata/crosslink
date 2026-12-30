@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/indexdata/crosslink/broker/adapter"
+	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/events"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
@@ -13,18 +15,53 @@ import (
 )
 
 type ActionMappingService struct {
-	SMService *StateModelService
+	SMService      *StateModelService
+	lookupSettings workflowSettingsLookup
 }
 
-func (r *ActionMappingService) NewActionMappingService() *ActionMappingService {
-	return &ActionMappingService{
-		SMService: &StateModelService{},
+var defaultStateModelService StateModelService
+
+// NewActionMappingService configures request mappings to use the resolved local peer.
+func NewActionMappingService(cache WorkflowPeerCache, directory adapter.DirectoryLookupAdapter) ActionMappingService {
+	service := ActionMappingService{SMService: &StateModelService{}}
+	if cache != nil && directory != nil {
+		service.lookupSettings = cachedWorkflowSettings(cache, directory)
 	}
+	return service
 }
 
 func (r *ActionMappingService) GetActionMapping(request iso18626.Request) (*ActionMapping, error) {
 	_, mapping, err := r.ResolveActionMapping(request)
 	return mapping, err
+}
+
+// ForRequest resolves a request's eligibility without changing the shared mapping.
+func (r *ActionMappingService) ForRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest) (*ActionMapping, error) {
+	_, mapping, err := r.ResolveForRequest(ctx, pr)
+	return mapping, err
+}
+
+// ResolveForRequest returns the persisted model key and the request's effective mapping.
+func (r *ActionMappingService) ResolveForRequest(ctx common.ExtendedContext, pr pr_db.PatronRequest) (string, *ActionMapping, error) {
+	modelKey, mapping, err := r.ResolveActionMapping(pr.IllRequest)
+	if err != nil {
+		return "", nil, err
+	}
+	if r.lookupSettings == nil || !mapping.needsIllConfig(pr) {
+		return modelKey, mapping, nil
+	}
+	settings, err := r.lookupSettings(ctx, pr)
+	resolved := *mapping
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", nil, ctx.Err()
+		}
+		ctx.Logger().Debug("workflow ILL settings unavailable", "error", err)
+		resolved.context.settingsUnavailable = true
+		return modelKey, &resolved, nil
+	}
+	resolved.context.illConfig = settings
+	return modelKey, &resolved, nil
 }
 
 func (r *ActionMappingService) GetStateModelForRequest(request iso18626.Request) (*proapi.StateModel, error) {
@@ -46,7 +83,13 @@ func (r *ActionMappingService) ResolveActionMapping(request iso18626.Request) (s
 	if err != nil {
 		return "", nil, err
 	}
-	return modelName, mapping, nil
+	requestType := workflowRequestType(request)
+	if requestType == mapping.context.requestType {
+		return modelName, mapping, nil
+	}
+	resolved := *mapping
+	resolved.context.requestType = requestType
+	return modelName, &resolved, nil
 }
 
 func selectStateModel(request iso18626.Request) (string, proapi.StateModelServiceType, error) {
@@ -55,12 +98,12 @@ func selectStateModel(request iso18626.Request) (string, proapi.StateModelServic
 		// type based model selection was introduced. New ISO requests require
 		// serviceInfo and are selected by service type below.
 		if _, ok := stateModelsConfig.StateModels[defaultStateModelName]; ok {
-			return defaultStateModelName, proapi.Loan, nil
+			return defaultStateModelName, workflowServiceType(request), nil
 		}
 		return "", "", fmt.Errorf("cannot select state model without service info: default model not found")
 	}
 
-	serviceType := proapi.StateModelServiceType(request.ServiceInfo.ServiceType)
+	serviceType := workflowServiceType(request)
 	var matches []string
 	for name, stateModel := range stateModelsConfig.StateModels {
 		if stateModel.Selector != nil && slices.Contains(stateModel.Selector.ServiceType, serviceType) {
@@ -85,7 +128,7 @@ func (r *ActionMappingService) GetStateModel(modelName string) (*proapi.StateMod
 
 func (r *ActionMappingService) getStateModelService() *StateModelService {
 	if r.SMService == nil {
-		r.SMService = &StateModelService{}
+		return &defaultStateModelService
 	}
 	return r.SMService
 }
@@ -98,20 +141,22 @@ type PatronRequestAction struct {
 
 type ActionMapping struct {
 	StateModelName             string
+	context                    workflowContext
+	usesIllConfig              bool
 	borrowerStateActionMapping map[pr_db.PatronRequestState][]PatronRequestAction
 	lenderStateActionMapping   map[pr_db.PatronRequestState][]PatronRequestAction
 	borrowerStateConfig        map[pr_db.PatronRequestState]stateConfig
 	lenderStateConfig          map[pr_db.PatronRequestState]stateConfig
-	borrowerManualCloseState   *pr_db.PatronRequestState
-	lenderManualCloseState     *pr_db.PatronRequestState
-	borrowerInitialState       *pr_db.PatronRequestState
-	lenderInitialState         *pr_db.PatronRequestState
+	borrowerManualCloseStates  []pr_db.PatronRequestState
+	lenderManualCloseStates    []pr_db.PatronRequestState
+	borrowerInitialStates      []pr_db.PatronRequestState
+	lenderInitialStates        []pr_db.PatronRequestState
 }
 
 type stateConfig struct {
+	appliesTo      *proapi.AppliesTo
 	actions        map[pr_db.PatronRequestAction]proapi.ModelAction
 	events         map[string]proapi.ModelEvent
-	autoActions    []proapi.ModelAction
 	terminal       bool
 	needsAttention bool
 	closingAction  *pr_db.PatronRequestAction
@@ -122,7 +167,7 @@ type stateConfig struct {
 // actions, and events that apply to serviceType. The source model is immutable;
 // applicability is resolved while the mapping indexes are built.
 func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType proapi.StateModelServiceType) *ActionMapping {
-	r := new(ActionMapping)
+	r := &ActionMapping{context: workflowContext{serviceType: serviceType, requestType: proapi.StateModelRequestNew}}
 	if stateModel == nil || stateModel.States == nil {
 		return r
 	}
@@ -139,11 +184,13 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 		}
 		stateName := pr_db.PatronRequestState(state.Name)
 		currentStateConfig := stateConfig{
+			appliesTo:      state.AppliesTo,
 			actions:        make(map[pr_db.PatronRequestAction]proapi.ModelAction),
 			events:         make(map[string]proapi.ModelEvent),
 			terminal:       false,
 			needsAttention: false,
 		}
+		r.noteIllConfig(state.AppliesTo)
 		if state.Terminal != nil && *state.Terminal {
 			currentStateConfig.terminal = true
 		}
@@ -164,13 +211,13 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 					continue
 				}
 				entry := PatronRequestAction{actionName: pr_db.PatronRequestAction(action.Name)}
+				r.noteIllConfig(action.AppliesTo)
 				currentStateConfig.actions[entry.actionName] = action
 				if action.Trigger != nil && strings.EqualFold(string(*action.Trigger), string(proapi.Auto)) {
-					currentStateConfig.autoActions = append(currentStateConfig.autoActions, action)
 					entry.auto = true
 				}
 				if (state.PrimaryAction != nil && string(*state.PrimaryAction) == action.Name) ||
-					(action.PrimaryFor != nil && appliesToServiceType(action.PrimaryFor, serviceType)) {
+					(action.PrimaryFor != nil && matchesServiceType(action.PrimaryFor.ServiceTypes, serviceType)) {
 					entry.primary = true
 				}
 				actionEntries = append(actionEntries, entry)
@@ -181,6 +228,7 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 				if !appliesToServiceType(event.AppliesTo, serviceType) {
 					continue
 				}
+				r.noteIllConfig(event.AppliesTo)
 				currentStateConfig.events[event.Name] = event
 			}
 		}
@@ -190,23 +238,19 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 			borrowerMap[stateName] = actionEntries
 			borrowerConfig[stateName] = currentStateConfig
 			if state.ManualClose != nil && *state.ManualClose {
-				manualCloseState := stateName
-				r.borrowerManualCloseState = &manualCloseState
+				r.borrowerManualCloseStates = append(r.borrowerManualCloseStates, stateName)
 			}
 			if state.Initial != nil && *state.Initial {
-				initialState := stateName
-				r.borrowerInitialState = &initialState
+				r.borrowerInitialStates = append(r.borrowerInitialStates, stateName)
 			}
 		case proapi.SUPPLIER:
 			lenderMap[stateName] = actionEntries
 			lenderConfig[stateName] = currentStateConfig
 			if state.ManualClose != nil && *state.ManualClose {
-				manualCloseState := stateName
-				r.lenderManualCloseState = &manualCloseState
+				r.lenderManualCloseStates = append(r.lenderManualCloseStates, stateName)
 			}
 			if state.Initial != nil && *state.Initial {
-				initialState := stateName
-				r.lenderInitialState = &initialState
+				r.lenderInitialStates = append(r.lenderInitialStates, stateName)
 			}
 		}
 	}
@@ -220,10 +264,24 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 }
 
 func appliesToServiceType(appliesTo *proapi.AppliesTo, serviceType proapi.StateModelServiceType) bool {
-	if appliesTo == nil {
+	return appliesTo == nil || matchesServiceType(appliesTo.ServiceTypes, serviceType)
+}
+
+func (r *ActionMapping) noteIllConfig(condition *proapi.AppliesTo) {
+	r.usesIllConfig = r.usesIllConfig || (condition != nil && condition.IllConfig != nil)
+}
+
+func (r *ActionMapping) needsIllConfig(pr pr_db.PatronRequest) bool {
+	if r.usesIllConfig {
 		return true
 	}
-	return slices.Contains(appliesTo.ServiceTypes, serviceType)
+	config, _ := r.getStateConfig(pr)
+	for _, action := range config.actions {
+		if action.AutoWhen != nil && action.AutoWhen.IllConfig != nil && r.context.matchesRequest(action.AutoWhen) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *ActionMapping) GetActionsForPatronRequest(pr pr_db.PatronRequest) []pr_db.PatronRequestAction {
@@ -254,14 +312,15 @@ func (r *ActionMapping) GetAllowedActionsForPatronRequest(pr pr_db.PatronRequest
 	}
 	config, _ := r.getStateConfig(pr)
 	for _, action := range actionEntries {
-		if action.actionName == BorrowerActionRerequest && pr.NextReqID.Valid {
+		declaration := config.actions[action.actionName]
+		if !r.IsActionSupported(pr, action.actionName) {
 			continue
 		}
 		name := string(action.actionName)
 		if pr.LastAction.String == name && prLastActionFailed {
 			hasFailed = true
 		}
-		if trigger := config.actions[action.actionName].Trigger; trigger != nil && strings.EqualFold(string(*trigger), string(proapi.Background)) {
+		if trigger := declaration.Trigger; trigger != nil && strings.EqualFold(string(*trigger), string(proapi.Background)) {
 			continue
 		}
 		if action.auto && !hasFailed {
@@ -294,11 +353,16 @@ func (r *ActionMapping) IsActionAvailable(pr pr_db.PatronRequest, action pr_db.P
 
 func (r *ActionMapping) IsActionSupported(pr pr_db.PatronRequest, action pr_db.PatronRequestAction) bool {
 	stateConfig, ok := r.getStateConfig(pr)
-	if !ok {
+	if !ok || (action == BorrowerActionRerequest && pr.NextReqID.Valid) {
 		return false
 	}
-	_, ok = stateConfig.actions[action]
-	return ok
+	declaration, ok := stateConfig.actions[action]
+	if !ok || !r.context.matches(declaration.AppliesTo) {
+		return false
+	}
+	transitions := declaration.Transitions
+	return transitions == nil || (r.canTransition(pr, transitions.Success) &&
+		r.canTransition(pr, transitions.Failure) && r.canTransition(pr, transitions.Review))
 }
 
 func (r *ActionMapping) IsTransitionAction(pr pr_db.PatronRequest, action pr_db.PatronRequestAction) bool {
@@ -310,14 +374,11 @@ func (r *ActionMapping) IsTransitionAction(pr pr_db.PatronRequest, action pr_db.
 }
 
 func (r *ActionMapping) GetActionTransition(pr pr_db.PatronRequest, action pr_db.PatronRequestAction, outcome string) (pr_db.PatronRequestState, bool) {
-	stateConfig, ok := r.getStateConfig(pr)
-	if !ok {
+	if !r.IsActionSupported(pr, action) {
 		return "", false
 	}
-	actionConfig, ok := stateConfig.actions[action]
-	if !ok {
-		return "", false
-	}
+	stateConfig, _ := r.getStateConfig(pr)
+	actionConfig := stateConfig.actions[action]
 	if actionConfig.Transitions == nil {
 		return "", false
 	}
@@ -362,7 +423,7 @@ func (r *ActionMapping) GetEventTransition(pr pr_db.PatronRequest, eventName str
 		return "", false, false
 	}
 	eventConfig, ok := stateConfig.events[eventName]
-	if !ok {
+	if !ok || !r.context.matches(eventConfig.AppliesTo) || !r.canTransition(pr, eventConfig.Transition) {
 		return "", false, false
 	}
 	if eventConfig.Transition == nil || *eventConfig.Transition == "" {
@@ -373,41 +434,41 @@ func (r *ActionMapping) GetEventTransition(pr pr_db.PatronRequest, eventName str
 
 func (r *ActionMapping) GetAutoActionsForState(pr pr_db.PatronRequest) []proapi.ModelAction {
 	stateConfig, ok := r.getStateConfig(pr)
-	if !ok || len(stateConfig.autoActions) == 0 {
-		return []proapi.ModelAction{}
+	actions := []proapi.ModelAction{}
+	if !ok || !r.context.matches(stateConfig.appliesTo) {
+		return actions
 	}
-	return append([]proapi.ModelAction{}, stateConfig.autoActions...)
+	entries := r.borrowerStateActionMapping[pr.State]
+	if pr.Side == SideLending {
+		entries = r.lenderStateActionMapping[pr.State]
+	}
+	for _, entry := range entries {
+		action := stateConfig.actions[entry.actionName]
+		if r.IsActionSupported(pr, entry.actionName) &&
+			(entry.auto || (action.AutoWhen != nil && r.context.matches(action.AutoWhen))) {
+			actions = append(actions, action)
+		}
+	}
+	return actions
 }
 
 // GetInitialState returns the initial state for the given side, as defined in the state model.
 func (r *ActionMapping) GetInitialState(side pr_db.PatronRequestSide) (pr_db.PatronRequestState, bool) {
-	if side == SideBorrowing {
-		if r.borrowerInitialState == nil {
-			return "", false
-		}
-		return *r.borrowerInitialState, true
-	}
-	if side == SideLending {
-		if r.lenderInitialState == nil {
-			return "", false
-		}
-		return *r.lenderInitialState, true
+	switch side {
+	case SideBorrowing:
+		return r.eligibleState(side, r.borrowerInitialStates)
+	case SideLending:
+		return r.eligibleState(side, r.lenderInitialStates)
 	}
 	return "", false
 }
 
 func (r *ActionMapping) GetManualCloseState(pr pr_db.PatronRequest) (pr_db.PatronRequestState, bool) {
-	if pr.Side == SideBorrowing {
-		if r.borrowerManualCloseState == nil {
-			return "", false
-		}
-		return *r.borrowerManualCloseState, true
-	}
-	if pr.Side == SideLending {
-		if r.lenderManualCloseState == nil {
-			return "", false
-		}
-		return *r.lenderManualCloseState, true
+	switch pr.Side {
+	case SideBorrowing:
+		return r.eligibleState(pr.Side, r.borrowerManualCloseStates)
+	case SideLending:
+		return r.eligibleState(pr.Side, r.lenderManualCloseStates)
 	}
 	return "", false
 }
@@ -422,22 +483,51 @@ func (r *ActionMapping) IsEditableState(pr pr_db.PatronRequest) bool {
 	return ok && stateConfig.editable
 }
 
+// IsStateSupported checks whether a persisted state belongs to the request's
+// side, service type, and request type. Settings edits may leave a request in
+// a state that is no longer available for entry.
+func (r *ActionMapping) IsStateSupported(pr pr_db.PatronRequest) bool {
+	_, ok := r.getStateConfig(pr)
+	return ok
+}
+
 func (r *ActionMapping) GetClosingAction(pr pr_db.PatronRequest) *pr_db.PatronRequestAction {
 	config, ok := r.getStateConfig(pr)
-	if !ok {
+	if !ok || config.closingAction == nil || !r.IsActionSupported(pr, *config.closingAction) {
 		return nil
 	}
 	return config.closingAction
 }
 
+func (r *ActionMapping) eligibleState(side pr_db.PatronRequestSide, candidates []pr_db.PatronRequestState) (pr_db.PatronRequestState, bool) {
+	for _, state := range candidates {
+		if r.matchesState(side, state) {
+			return state, true
+		}
+	}
+	return "", false
+}
+
+func (r *ActionMapping) matchesState(side pr_db.PatronRequestSide, state pr_db.PatronRequestState) bool {
+	config, ok := r.getStateConfig(pr_db.PatronRequest{Side: side, State: state})
+	return ok && r.context.matches(config.appliesTo)
+}
+
+func (r *ActionMapping) canTransition(pr pr_db.PatronRequest, target *string) bool {
+	return target == nil || *target == "" || *target == string(pr.State) ||
+		r.matchesState(pr.Side, pr_db.PatronRequestState(*target))
+}
+
+// A persisted state may outlive its eligibility for entry after a settings edit.
+// Keep its declaration available for manual recovery and check each exit anew.
 func (r *ActionMapping) getStateConfig(pr pr_db.PatronRequest) (stateConfig, bool) {
 	if pr.Side == SideBorrowing {
 		cfg, ok := r.borrowerStateConfig[pr.State]
-		return cfg, ok
+		return cfg, ok && r.context.matchesRequest(cfg.appliesTo)
 	}
 	if pr.Side == SideLending {
 		cfg, ok := r.lenderStateConfig[pr.State]
-		return cfg, ok
+		return cfg, ok && r.context.matchesRequest(cfg.appliesTo)
 	}
 	return stateConfig{}, false
 }

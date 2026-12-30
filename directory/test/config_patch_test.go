@@ -18,6 +18,7 @@ var fullContainers = map[string]string{
 		"lendersOfLastResort":[{"authority":"TEST","symbol":"ANINST"}],
 		"includeRequestingAgencyInfo":true,"includeSupplierInfo":false,"includeReturnInfo":true,
 		"includeVendorNote":false,"useOfferedCosts":true,"noteFieldSeparator":" | ",
+		"autoAcceptRetry":true,"autoAcceptCancellation":false,
 		"supplierPatronPattern":"P-{requesterSymbol}","requestIdPrefix":"AB","duplicateCheckWindowHours":24,
 		"defaultLoanPeriod":21,"maxRequestsPerPatron":12,"minimumCost":1.5,
 		"defaultCopyrightType":{"code":"US","defaultDesc":"US copyright"},

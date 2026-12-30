@@ -11,6 +11,7 @@ import (
 
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
+	"github.com/indexdata/crosslink/iso18626"
 )
 
 var errNotFound = fmt.Errorf("state model not found")
@@ -81,11 +82,12 @@ func (s *StateModelService) GetStateModel(modelName string) (*proapi.StateModel,
 }
 
 // ValidateImportState verifies that an imported patron-request state belongs to
-// the selected state model, request side, and service type. It returns the
-// model's terminal flag so callers do not need to trust imported derived data.
+// the selected model, side, service type, and request type. An import restores
+// existing state, so it remains valid after a change to institution settings.
+// The return value is the state declaration's terminal flag.
 func (s *StateModelService) ValidateImportState(
 	modelName string,
-	serviceType proapi.StateModelServiceType,
+	request iso18626.Request,
 	side pr_db.PatronRequestSide,
 	state pr_db.PatronRequestState,
 ) (bool, error) {
@@ -107,9 +109,15 @@ func (s *StateModelService) ValidateImportState(
 		return false, fmt.Errorf("unsupported patron request side %q", side)
 	}
 
+	if request.ServiceInfo == nil {
+		return false, fmt.Errorf("service info is required to validate imported state %q", state)
+	}
+	serviceType := proapi.StateModelServiceType(request.ServiceInfo.ServiceType)
+	ctx := workflowContext{serviceType: serviceType, requestType: workflowRequestType(request)}
+
 	for _, modelState := range stateModel.States {
 		if modelState.Name == string(state) && modelState.Side == modelSide &&
-			appliesToServiceType(modelState.AppliesTo, serviceType) {
+			ctx.matchesRequest(modelState.AppliesTo) {
 			return modelState.Terminal != nil && *modelState.Terminal, nil
 		}
 	}
@@ -199,14 +207,81 @@ func ValidateStateModel(stateModel *proapi.StateModel) error {
 		return err
 	}
 	for _, serviceType := range serviceTypes {
-		if err := validateStateModelForServiceType(stateModel, serviceType); err != nil {
-			if !contextualErrors {
-				return err
+		if err := validateUniqueWorkflowDefinitions(stateModel, serviceType); err != nil {
+			return err
+		}
+		mapping := NewActionMappingForServiceType(stateModel, serviceType)
+		for _, requestType := range []proapi.StateModelRequestType{proapi.StateModelRequestNew, proapi.StateModelRequestRetry, proapi.StateModelRequestReminder} {
+			for _, settings := range workflowSettingCombinations {
+				ctx := workflowContext{serviceType: serviceType, requestType: requestType, illConfig: settings}
+				if err := validateStateModelForContext(stateModel, ctx); err != nil {
+					if !contextualErrors {
+						return err
+					}
+					return fmt.Errorf("state model is invalid for service type %s, request type %s and ILL settings %+v: %w", serviceType, requestType, settings, err)
+				}
 			}
-			return fmt.Errorf("state model is invalid for service type %s: %w", serviceType, err)
+			mapping.context.requestType = requestType
+			if err := validateSettingsRecovery(stateModel, mapping); err != nil {
+				return fmt.Errorf("state model is invalid for service type %s, request type %s: %w", serviceType, requestType, err)
+			}
 		}
 	}
 	return nil
+}
+
+// A settings edit can affect the exits from a state even when the state itself
+// is unconditional. Compare the available exits for requests in that state.
+func validateSettingsRecovery(model *proapi.StateModel, mapping *ActionMapping) error {
+	if !mapping.usesIllConfig {
+		return nil
+	}
+	for _, state := range model.States {
+		if (state.Terminal != nil && *state.Terminal) || !mapping.context.matchesRequest(state.AppliesTo) {
+			continue
+		}
+		pr := pr_db.PatronRequest{Side: SideBorrowing, State: pr_db.PatronRequestState(state.Name)}
+		if state.Side == proapi.SUPPLIER {
+			pr.Side = SideLending
+		}
+		var hasExit, losesExit bool
+		for _, settings := range workflowSettingCombinations {
+			mapping.context.illConfig = settings
+			if hasWorkflowExit(mapping, pr) {
+				hasExit = true
+			} else {
+				losesExit = true
+			}
+		}
+		if hasExit && losesExit {
+			return fmt.Errorf("state %s side %s can lose all exits after ILL settings change", state.Name, state.Side)
+		}
+	}
+	return nil
+}
+
+func hasWorkflowExit(mapping *ActionMapping, pr pr_db.PatronRequest) bool {
+	if _, ok := mapping.GetManualCloseState(pr); ok {
+		return true
+	}
+	config, _ := mapping.getStateConfig(pr)
+	for action, declaration := range config.actions {
+		// Recovery is evaluated for requests already in the state.
+		if declaration.Trigger != nil && *declaration.Trigger == proapi.Auto {
+			continue
+		}
+		for _, outcome := range []string{ActionOutcomeSuccess, ActionOutcomeReview, ActionOutcomeFailure} {
+			if target, ok := mapping.GetActionTransition(pr, action, outcome); ok && target != pr.State {
+				return true
+			}
+		}
+	}
+	for event := range config.events {
+		if target, ok, _ := mapping.GetEventTransition(pr, event); ok && target != pr.State {
+			return true
+		}
+	}
+	return false
 }
 
 func validateCheckLimitCountedStates(stateModel *proapi.StateModel) error {
@@ -273,61 +348,82 @@ func validateApplicability(stateModel *proapi.StateModel) ([]proapi.StateModelSe
 	}
 
 	hasAppliesTo := false
-	validate := func(label string, field string, appliesTo *proapi.AppliesTo) error {
-		if appliesTo == nil {
-			return nil
-		}
-		hasAppliesTo = true
-		if len(appliesTo.ServiceTypes) == 0 {
-			return fmt.Errorf("%s %s.serviceTypes must not be empty", label, field)
+	validateServiceTypes := func(label string, types []proapi.StateModelServiceType) error {
+		if len(types) == 0 {
+			return fmt.Errorf("%s must not be empty", label)
 		}
 		seen := make(map[proapi.StateModelServiceType]struct{})
-		for _, serviceType := range appliesTo.ServiceTypes {
+		for _, serviceType := range types {
 			if !serviceType.Valid() {
-				return fmt.Errorf("%s %s contains unsupported service type %s", label, field, serviceType)
+				return fmt.Errorf("%s contains unsupported service type %s", label, serviceType)
 			}
 			if _, duplicate := seen[serviceType]; duplicate {
-				return fmt.Errorf("%s %s contains duplicate service type %s", label, field, serviceType)
+				return fmt.Errorf("%s contains duplicate service type %s", label, serviceType)
 			}
 			seen[serviceType] = struct{}{}
 			if stateModel.Selector != nil {
 				if _, ok := selected[serviceType]; !ok {
-					return fmt.Errorf("%s %s includes service type %s not handled by the state model selector", label, field, serviceType)
+					return fmt.Errorf("%s includes service type %s not handled by the state model selector", label, serviceType)
 				}
 			}
 		}
 		return nil
 	}
+	validate := func(label string, condition *proapi.AppliesTo) error {
+		if condition == nil {
+			return nil
+		}
+		hasAppliesTo = true
+		if condition.ServiceTypes != nil {
+			if err := validateServiceTypes(label+".serviceTypes", condition.ServiceTypes); err != nil {
+				return err
+			}
+		}
+		return validateWorkflowCondition(label, condition)
+	}
 
 	for _, state := range stateModel.States {
 		stateLabel := fmt.Sprintf("state %s side %s", state.Name, state.Side)
-		if err := validate(stateLabel, "appliesTo", state.AppliesTo); err != nil {
+		if err := validate(stateLabel+" appliesTo", state.AppliesTo); err != nil {
 			return nil, false, err
 		}
 		if state.Actions != nil {
 			for _, action := range *state.Actions {
 				actionLabel := fmt.Sprintf("action %s in %s", action.Name, stateLabel)
-				if err := validate(actionLabel, "appliesTo", action.AppliesTo); err != nil {
+				if err := validate(actionLabel+" appliesTo", action.AppliesTo); err != nil {
 					return nil, false, err
 				}
-				if err := validate(actionLabel, "primaryFor", action.PrimaryFor); err != nil {
+				if err := validate(actionLabel+" autoWhen", action.AutoWhen); err != nil {
 					return nil, false, err
+				}
+				if action.Trigger != nil && !action.Trigger.Valid() {
+					return nil, false, fmt.Errorf("%s has invalid trigger %q", actionLabel, *action.Trigger)
+				}
+				if action.AutoWhen != nil && action.Trigger != nil && *action.Trigger != proapi.Manual {
+					return nil, false, fmt.Errorf("%s autoWhen requires a manual or omitted trigger", actionLabel)
 				}
 				if err := validateApplicabilitySubset(actionLabel, action.AppliesTo, state.AppliesTo); err != nil {
 					return nil, false, err
 				}
-				if err := validateApplicabilitySubset(actionLabel+" primaryFor", action.PrimaryFor, action.AppliesTo); err != nil {
-					return nil, false, err
-				}
-				if err := validateApplicabilitySubset(actionLabel+" primaryFor", action.PrimaryFor, state.AppliesTo); err != nil {
-					return nil, false, err
+				if action.PrimaryFor != nil {
+					hasAppliesTo = true
+					if err := validateServiceTypes(actionLabel+" primaryFor.serviceTypes", action.PrimaryFor.ServiceTypes); err != nil {
+						return nil, false, err
+					}
+					condition := &proapi.AppliesTo{ServiceTypes: action.PrimaryFor.ServiceTypes}
+					if err := validateApplicabilitySubset(actionLabel+" primaryFor", condition, action.AppliesTo); err != nil {
+						return nil, false, err
+					}
+					if err := validateApplicabilitySubset(actionLabel+" primaryFor", condition, state.AppliesTo); err != nil {
+						return nil, false, err
+					}
 				}
 			}
 		}
 		if state.Events != nil {
 			for _, event := range *state.Events {
 				eventLabel := fmt.Sprintf("event %s in %s", event.Name, stateLabel)
-				if err := validate(eventLabel, "appliesTo", event.AppliesTo); err != nil {
+				if err := validate(eventLabel+" appliesTo", event.AppliesTo); err != nil {
 					return nil, false, err
 				}
 				if err := validateApplicabilitySubset(eventLabel, event.AppliesTo, state.AppliesTo); err != nil {
@@ -353,14 +449,61 @@ func validateApplicabilitySubset(label string, child *proapi.AppliesTo, parent *
 		return nil
 	}
 	for _, serviceType := range child.ServiceTypes {
-		if !slices.Contains(parent.ServiceTypes, serviceType) {
+		if !matchesServiceType(parent.ServiceTypes, serviceType) {
 			return fmt.Errorf("%s includes service type %s excluded by its parent", label, serviceType)
+		}
+	}
+	for _, requestType := range child.RequestTypes {
+		if parent.RequestTypes != nil && !slices.Contains(parent.RequestTypes, requestType) {
+			return fmt.Errorf("%s includes request type %s excluded by its parent", label, requestType)
+		}
+	}
+	for _, settings := range workflowSettingCombinations {
+		if settings.matches(child.IllConfig) && settings.matches(parent.IllConfig) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s has ILL settings that conflict with its parent", label)
+}
+
+func validateUniqueWorkflowDefinitions(model *proapi.StateModel, serviceType proapi.StateModelServiceType) error {
+	states := make(map[[2]string]bool)
+	for _, state := range model.States {
+		if !appliesToServiceType(state.AppliesTo, serviceType) {
+			continue
+		}
+		key := [2]string{string(state.Side), state.Name}
+		if states[key] {
+			return fmt.Errorf("state %s is defined multiple times for side %s", state.Name, state.Side)
+		}
+		states[key] = true
+		actions := make(map[string]bool)
+		if state.Actions != nil {
+			for _, action := range *state.Actions {
+				if appliesToServiceType(action.AppliesTo, serviceType) {
+					if actions[action.Name] {
+						return fmt.Errorf("action %s is defined multiple times in state %s side %s", action.Name, state.Name, state.Side)
+					}
+					actions[action.Name] = true
+				}
+			}
+		}
+		events := make(map[string]bool)
+		if state.Events != nil {
+			for _, event := range *state.Events {
+				if appliesToServiceType(event.AppliesTo, serviceType) {
+					if events[event.Name] {
+						return fmt.Errorf("event %s is defined multiple times in state %s side %s", event.Name, state.Name, state.Side)
+					}
+					events[event.Name] = true
+				}
+			}
 		}
 	}
 	return nil
 }
 
-func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType proapi.StateModelServiceType) error {
+func validateStateModelForContext(stateModel *proapi.StateModel, ctx workflowContext) error {
 	c := BuiltInStateModelCapabilities()
 	definedStates := map[proapi.ModelStateSide]map[string]struct{}{
 		proapi.REQUESTER: {},
@@ -372,10 +515,20 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 	}
 	manualCloseStates := map[proapi.ModelStateSide]string{}
 	initialStates := map[proapi.ModelStateSide]string{}
+	sides := map[proapi.ModelStateSide]bool{}
+	recoveryStates := []proapi.ModelState{}
 	// Pass 1: validate all states and collect the state set defined in this model.
 
 	for _, state := range stateModel.States {
-		if !appliesToServiceType(state.AppliesTo, serviceType) {
+		if !appliesToServiceType(state.AppliesTo, ctx.serviceType) {
+			continue
+		}
+		sides[state.Side] = true
+		if !ctx.matches(state.AppliesTo) {
+			if state.AppliesTo != nil && state.AppliesTo.IllConfig != nil &&
+				(state.Terminal == nil || !*state.Terminal) && ctx.matchesRequest(state.AppliesTo) {
+				recoveryStates = append(recoveryStates, state)
+			}
 			continue
 		}
 		var builtInStates []string
@@ -396,11 +549,7 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 		if !slices.Contains(builtInStates, state.Name) {
 			return fmt.Errorf("state %s is not a built-in %s state", state.Name, strings.ToLower(string(state.Side)))
 		}
-		sideStates := definedStates[state.Side]
-		if _, exists := sideStates[state.Name]; exists {
-			return fmt.Errorf("state %s is defined multiple times for side %s", state.Name, state.Side)
-		}
-		sideStates[state.Name] = struct{}{}
+		definedStates[state.Side][state.Name] = struct{}{}
 		if state.Terminal != nil && *state.Terminal {
 			terminalStates[state.Side][state.Name] = struct{}{}
 		}
@@ -416,17 +565,20 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 	}
 
 	// Pass 2: check that each side has an initial state defined if it has any states defined.
-	for side, sideStates := range definedStates {
-		if len(sideStates) > 0 {
-			if initial, ok := initialStates[side]; !ok || initial == "" {
-				return fmt.Errorf("initial state not defined for side %s", side)
-			}
+	for side := range sides {
+		if initialStates[side] == "" {
+			return fmt.Errorf("initial state not defined for side %s", side)
+		}
+	}
+	for _, state := range recoveryStates {
+		if manualCloseStates[state.Side] == "" {
+			return fmt.Errorf("state %s side %s needs a manual-close state available after ILL settings change", state.Name, state.Side)
 		}
 	}
 
 	// Pass 3: validate actions/events and their transitions.
 	for _, state := range stateModel.States {
-		if !appliesToServiceType(state.AppliesTo, serviceType) {
+		if !ctx.matches(state.AppliesTo) {
 			continue
 		}
 		var allowedActions []proapi.ActionCapability
@@ -444,7 +596,7 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 		}
 		if state.Actions != nil {
 			for _, action := range *state.Actions {
-				if !appliesToServiceType(action.AppliesTo, serviceType) {
+				if !ctx.matches(action.AppliesTo) {
 					continue
 				}
 				capabilityIndex := slices.IndexFunc(allowedActions, func(a proapi.ActionCapability) bool {
@@ -464,10 +616,10 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 		primaryActions := make(map[string]struct{})
 		if state.Actions != nil {
 			for _, action := range *state.Actions {
-				if !appliesToServiceType(action.AppliesTo, serviceType) {
+				if !ctx.matches(action.AppliesTo) {
 					continue
 				}
-				if action.PrimaryFor != nil && appliesToServiceType(action.PrimaryFor, serviceType) {
+				if action.PrimaryFor != nil && matchesServiceType(action.PrimaryFor.ServiceTypes, ctx.serviceType) {
 					primaryActions[action.Name] = struct{}{}
 				}
 				if state.PrimaryAction != nil && action.Name == *state.PrimaryAction {
@@ -488,7 +640,7 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 			closingActionIndex := -1
 			if state.Actions != nil {
 				closingActionIndex = slices.IndexFunc(*state.Actions, func(a proapi.ModelAction) bool {
-					return appliesToServiceType(a.AppliesTo, serviceType) && a.Name == string(*state.ClosingAction)
+					return ctx.matches(a.AppliesTo) && a.Name == string(*state.ClosingAction)
 				})
 			}
 			if closingActionIndex == -1 {
@@ -505,7 +657,7 @@ func validateStateModelForServiceType(stateModel *proapi.StateModel, serviceType
 		}
 		if state.Events != nil {
 			for _, event := range *state.Events {
-				if !appliesToServiceType(event.AppliesTo, serviceType) {
+				if !ctx.matches(event.AppliesTo) {
 					continue
 				}
 				if !slices.Contains(allowedEvents, event.Name) {

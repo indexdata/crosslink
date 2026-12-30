@@ -1332,6 +1332,48 @@ func TestAcceptRetry(t *testing.T) {
 	assert.Equal(t, "123456789", foundPr.IllRequest.BibliographicInfo.SupplierUniqueRecordId)
 }
 
+func TestAutomaticAcceptRetryUsesEmbeddedWorkflow(t *testing.T) {
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	requesterSymbol := "localISIL:REQ" + uuid.NewString()
+	supplierSymbol := "ISIL:SUP" + uuid.NewString()
+	apptest.CreatePeerWithModeAndVendor(t, illRepo, requesterSymbol, adapter.MOCK_PEER_URL, app.BROKER_MODE, dirapi.CrossLink, dirapi.Entry{
+		IllConfig: &dirapi.IllConfig{AutoAcceptRetry: new(true)},
+		LmsConfig: &dirapi.LmsConfig{FromAgency: "from-agency", Address: ncipMockUrl},
+	}, requesterSymbol)
+	apptest.CreatePeer(t, illRepo, supplierSymbol, adapter.MOCK_PEER_URL)
+
+	body, err := json.Marshal(proapi.CreatePatronRequest{
+		RequesterSymbol: &requesterSymbol,
+		Patron:          new("p1"),
+		IllRequest: iso18626.Request{
+			BibliographicInfo: iso18626.BibliographicInfo{
+				SupplierUniqueRecordId: "RETRY:NOTFOUNDASCITED",
+				BibliographicItemId: []iso18626.BibliographicItemId{{
+					BibliographicItemIdentifierCode: iso18626.TypeSchemeValuePair{Text: "ISBN"},
+					BibliographicItemIdentifier:     "1234567890",
+				}},
+			},
+			ServiceInfo: &iso18626.ServiceInfo{ServiceType: iso18626.TypeServiceTypeCopy},
+		},
+	})
+	require.NoError(t, err)
+	var request proapi.PatronRequest
+	require.NoError(t, json.Unmarshal(httpRequest(t, http.MethodPost, basePath, body, http.StatusCreated), &request))
+
+	var successor pr_db.PatronRequest
+	require.True(t, test.WaitForPredicateToBeTrue(func() bool {
+		original, err := prRepo.GetPatronRequestById(ctx, request.Id)
+		if err != nil || original.State != prservice.BorrowerStateRetryAccepted || !original.NextReqID.Valid {
+			return false
+		}
+		successor, err = prRepo.GetPatronRequestById(ctx, original.NextReqID.String)
+		return err == nil && successor.LastAction.String == string(prservice.BorrowerActionSendRequest) &&
+			successor.LastActionResult.String == string(events.EventStatusSuccess)
+	}), "the borrower accepts RetryPossible and sends a successor request")
+	require.NotNil(t, successor.IllRequest.ServiceInfo)
+	require.Equal(t, new(iso18626.TypeRequestTypeRetry), successor.IllRequest.ServiceInfo.RequestType)
+}
+
 func TestPostPatronRequestRejectsInvalidIllRequest(t *testing.T) {
 	requesterSymbol := "localISIL:REQ" + uuid.NewString()
 

@@ -110,7 +110,7 @@ The broker exposes a JSON API that addresses two use cases:
    See the [Broker API Specification](./oapi/open-api.yaml) for details.
 
 2. The `Patron Request API` is used to create and manage ILL borrowing and lending requests directly in the broker.
-   The lifecycle of a _Patron Request_ is governed by a state model—a specification of allowed states, actions, and transitions. See the [State Model Schema](./../misc/state-model.json) and the embedded [state model for returnable loans and non-returnable copies](./../misc/state-models.yaml), whose conditional elements use `appliesTo.serviceTypes`.
+   The lifecycle of a _Patron Request_ is governed by a state model—a specification of allowed states, actions, and transitions. See the [State Model Schema](./../misc/state-model.json) and the embedded [state model for returnable loans and non-returnable copies](./../misc/state-models.yaml).
    This API supports building multi-tenant management/staff UIs on top of the broker or tightly integrating the broker into existing solutions.
    Internally, the broker creates an ILL transaction to back the execution of a _Patron Request_ so that the detailed monitoring is available through the `ILL Transactions API`.
    See the [Broker API Specification](./oapi/open-api.yaml) for details, where relevant endpoints are tagged with `patron-requests-api`.
@@ -659,7 +659,7 @@ The state model supports three action triggers:
 
 | Trigger | Runs on state entry | Staff execution |
 | --- | --- | --- |
-| `manual` (default) | No | Available through the normal staff action API |
+| `manual` (default) | When `autoWhen` matches | Available through the normal staff action API when idle |
 | `auto` | Yes | Existing manual retry behavior after failure |
 | `background` | No | Hidden and rejected by the staff action API, including after failure |
 
@@ -668,6 +668,51 @@ trigger does not bypass state checks or cause background actions to run on state
 entry. The default supplier `overdue` actions use `trigger: background` and run
 through the scheduled overdue batch. Existing saved batch selectors must include
 the desired loan states, including `RENEWAL_REJECTED` when applicable.
+
+### State model conditions
+
+`appliesTo` controls whether a state can be entered and whether an action or
+message event is eligible. `autoWhen` uses the same condition fields and runs
+an eligible manual action on state entry. Each supplied field must match.
+Within `serviceTypes` and `requestTypes`, any listed value can match. The ISO
+request types are `New`, `Retry`, and `Reminder`. A request with no
+`serviceInfo.requestType` is treated as `New`.
+
+A condition can also specify `illConfig.autoAcceptRetry` and
+`illConfig.autoAcceptCancellation`. The broker reads the local requester's
+resolved Directory ILL configuration for borrowing and the local supplier's for
+lending through the peer cache. Each boolean defaults to `false` when absent
+and is compared exactly when specified in the condition. The broker validates
+model transitions across supported service types, request types, and setting
+values. Recovery validation counts eligible manual actions, scheduled actions,
+message events, and manual-close targets after a settings edit. Edits to the
+service type or request type must preserve the request's current state.
+
+Only state entry evaluates conditional automation for execution. The condition
+belongs to the staff action's existing declaration and requires a manual or
+omitted trigger. While the action runs, the request leaves the staff attention
+queue. The action event records the system actor and links to the event that
+caused state entry. Initial entry without a parent records a state-entry notice.
+Before running the action, the broker checks that the current state, service
+type, and request type still match the entry snapshot. It uses the Directory
+settings resolved at entry.
+
+The supplier acknowledges an incoming cancellation before automatically accepting
+it. For a local requester, acceptance waits until the cancel action has committed
+its state and completed. For a remote requester, acceptance waits for the broker
+to send the ISO 18626 acknowledgement.
+
+Failure restores attention and allows staff recovery. The broker retries a
+failed completion write using the original action result. A conditional task has
+a lease and records its recovery snapshot at creation. When the lease expires,
+the broker retires the task without replaying it, including tasks that have yet
+to start. It restores attention if the request still matches the recorded state,
+service type, and request type. A completed action clears that recovery record
+with its request update.
+
+For CROSSLINK-374, the new-request notification applies to `New`, including
+omitted request types and staff rerequests. Both manual and automatic acceptance
+of a supplier retry produce `Retry` and skip the new-request notification.
 
 ## Loan renewal
 

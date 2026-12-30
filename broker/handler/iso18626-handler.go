@@ -431,16 +431,16 @@ func handleRequest(ctx common.ExtendedContext, illMessage *iso18626.ISO18626Mess
 		http.Error(w, PublicFailedToProcessReqMsg, http.StatusInternalServerError)
 		return resultMap
 	}
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 	return resultMap
 }
 
-func writeResponse(ctx common.ExtendedContext, resmsg *iso18626.ISO18626Message, w http.ResponseWriter) {
+func writeResponse(ctx common.ExtendedContext, resmsg *iso18626.ISO18626Message, w http.ResponseWriter) error {
 	output, err := xml.MarshalIndent(resmsg, "  ", "  ")
 	if err != nil {
 		ctx.Logger().Error("failed to produce response", "error", err, "body", string(output))
 		http.Error(w, PublicFailedToProcessReqMsg, http.StatusInternalServerError)
-		return
+		return err
 	}
 	w.Header().Set("Content-Type", "application/xml")
 	w.WriteHeader(http.StatusOK)
@@ -448,6 +448,7 @@ func writeResponse(ctx common.ExtendedContext, resmsg *iso18626.ISO18626Message,
 	if _, err = w.Write(output); err != nil {
 		ctx.Logger().Warn("failed to write response", "error", err)
 	}
+	return err
 }
 
 func handleRequestError(ctx common.ExtendedContext, w http.ResponseWriter, request *iso18626.Request, errorType iso18626.TypeErrorType, errorValue ErrorValue) {
@@ -456,7 +457,7 @@ func handleRequestError(ctx common.ExtendedContext, w http.ResponseWriter, reque
 		"supplierSymbol", request.Header.SupplyingAgencyId.AgencyIdValue,
 		"requesterRequestId", request.Header.RequestingAgencyRequestId)
 	var resmsg = createRequestResponse(request, iso18626.TypeMessageStatusERROR, &errorType, errorValue)
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 }
 
 func createPgText(value string) pgtype.Text {
@@ -512,6 +513,14 @@ func (h *Iso18626Handler) HandleRequestingAgencyMessage(ctx common.ExtendedConte
 	handleRequestingAgencyMessage(ctx, illMessage, w, h.illRepo, h.eventBus, "")
 }
 
+type requesterActionIDKey struct{}
+
+// WithRequesterActionID identifies the local patron-request action sending a cancel.
+func WithRequesterActionID(ctx common.ExtendedContext, id string) common.ExtendedContext {
+	args := ctx.LoggerArgs()
+	return common.CreateExtCtxWithArgs(context.WithValue(ctx, requesterActionIDKey{}, id), &args)
+}
+
 func handleRequestingAgencyMessage(ctx common.ExtendedContext, illMessage *iso18626.ISO18626Message, w http.ResponseWriter, repo ill_db.IllRepo, eventBus events.EventBus, charset string) {
 	var requestingRequestId = illMessage.RequestingAgencyMessage.Header.RequestingAgencyRequestId
 	if requestingRequestId == "" {
@@ -524,6 +533,7 @@ func handleRequestingAgencyMessage(ctx common.ExtendedContext, illMessage *iso18
 			IncomingMessage: illMessage,
 		},
 	}
+	eventData.RequesterActionID, _ = ctx.Value(requesterActionIDKey{}).(string)
 	var err error
 	var illTrans ill_db.IllTransaction
 	err = repo.WithTxFunc(ctx, func(repo ill_db.IllRepo) error {
@@ -660,7 +670,7 @@ func handleRequestingAgencyError(ctx common.ExtendedContext, w http.ResponseWrit
 		"supplierSymbol", illMessage.RequestingAgencyMessage.Header.SupplyingAgencyId.AgencyIdValue,
 		"requesterRequestId", illMessage.RequestingAgencyMessage.Header.RequestingAgencyRequestId)
 	var resmsg = createRequestingAgencyResponse(illMessage, iso18626.TypeMessageStatusERROR, &errorType, errorValue)
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 }
 
 func handleRequestingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.ResponseWriter, illMessage *iso18626.ISO18626Message,
@@ -671,7 +681,7 @@ func handleRequestingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.Re
 		"supplierSymbol", illMessage.RequestingAgencyMessage.Header.SupplyingAgencyId.AgencyIdValue,
 		"requesterRequestId", illMessage.RequestingAgencyMessage.Header.RequestingAgencyRequestId)
 	var resmsg = createRequestingAgencyResponse(illMessage, iso18626.TypeMessageStatusERROR, &errorType, errorValue)
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 	eventData := events.EventData{
 		CommonEventData: events.CommonEventData{
 			Charset:         charset,
@@ -914,7 +924,7 @@ func handleSupplyingAgencyError(ctx common.ExtendedContext, w http.ResponseWrite
 		"supplierSymbol", illMessage.SupplyingAgencyMessage.Header.SupplyingAgencyId.AgencyIdValue,
 		"requesterRequestId", illMessage.SupplyingAgencyMessage.Header.RequestingAgencyRequestId)
 	var resmsg = createSupplyingAgencyResponse(illMessage, iso18626.TypeMessageStatusERROR, &errorType, errorValue)
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 }
 
 func handleSupplyingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.ResponseWriter, illMessage *iso18626.ISO18626Message,
@@ -925,7 +935,7 @@ func handleSupplyingAgencyErrorWithNotice(ctx common.ExtendedContext, w http.Res
 		"supplierSymbol", illMessage.SupplyingAgencyMessage.Header.SupplyingAgencyId.AgencyIdValue,
 		"requesterRequestId", illMessage.SupplyingAgencyMessage.Header.RequestingAgencyRequestId)
 	var resmsg = createSupplyingAgencyResponse(illMessage, iso18626.TypeMessageStatusERROR, &errorType, errorValue)
-	writeResponse(ctx, resmsg, w)
+	_ = writeResponse(ctx, resmsg, w)
 	eventData := events.EventData{
 		CommonEventData: events.CommonEventData{
 			Charset:         charset,
@@ -1142,7 +1152,27 @@ func (c *Iso18626Handler) confirmSupplierResponse(ctx common.ExtendedContext, il
 			"errorType", eType, "errorValue", errorMessage)
 	}
 	var resmsg = createRequestingAgencyResponse(requesterIllMsg, messageStatus, errorType, ErrorValue(errorMessage))
-	wait.response <- messageConfirmation{message: resmsg}
+	confirmation := messageConfirmation{message: resmsg}
+	if wait.ctx != nil && !wait.localRequester && messageStatus == iso18626.TypeMessageStatusOK &&
+		requesterIllMsg.RequestingAgencyMessage.Action == iso18626.TypeActionCancel {
+		confirmation.written = make(chan error, 1)
+	}
+	wait.response <- confirmation
+	if confirmation.written != nil {
+		var err error
+		select {
+		case err = <-confirmation.written:
+		case <-wait.ctx.Done():
+			select {
+			case err = <-confirmation.written:
+			default:
+				err = wait.ctx.Err()
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("write cancellation acknowledgement: %w", err)
+		}
+	}
 	return resmsg, nil
 }
 
@@ -1204,10 +1234,13 @@ func (c *Iso18626Handler) confirmRequesterResponse(ctx common.ExtendedContext, i
 type messageConfirmation struct {
 	message *iso18626.ISO18626Message
 	failure *httpclient.HttpError
+	written chan error
 }
 
 type RequestWait struct {
-	response chan messageConfirmation
+	response       chan messageConfirmation
+	ctx            context.Context
+	localRequester bool
 }
 
 // requestWaitRegistry coordinates HTTP handlers and asynchronous confirmations.
@@ -1258,7 +1291,7 @@ func waitForMessageConfirmation(ctx common.ExtendedContext, eventBus events.Even
 	}
 	response := make(chan messageConfirmation, 1)
 	// Register before publishing: a consumer may confirm before creation returns.
-	waitingReqs.register(id, RequestWait{response: response})
+	waitingReqs.register(id, RequestWait{response: response, ctx: waitCtx, localRequester: data.RequesterActionID != ""})
 	defer waitingReqs.take(id)
 
 	args := ctx.LoggerArgs()
@@ -1277,7 +1310,17 @@ func waitForMessageConfirmation(ctx common.ExtendedContext, eventBus events.Even
 				_, _ = w.Write(confirmation.failure.Body)
 			}
 		} else {
-			writeResponse(ctx, confirmation.message, w)
+			writeErr := writeResponse(ctx, confirmation.message, w)
+			if confirmation.written != nil {
+				if writeErr == nil {
+					// When forwarding to a remote requester, flush the HTTP
+					// confirmation before allowing a supplier response.
+					if err := http.NewResponseController(w).Flush(); !errors.Is(err, http.ErrNotSupported) {
+						writeErr = err
+					}
+				}
+				confirmation.written <- writeErr
+			}
 		}
 		return nil
 	case <-waitCtx.Done():

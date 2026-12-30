@@ -848,6 +848,13 @@ func (c *Iso18626Client) sendAndUpdateSupplier(ctx common.ExtendedContext, trCtx
 	resData := events.EventResult{}
 	resData.OutgoingMessage = message
 	if !isDoNotSend(trCtx.event) {
+		if action == iso18626.TypeActionCancel && isCrossLinkVendor(trCtx.selectedSupplierPeer) && trCtx.event.ID != "" {
+			ctx = prservice.WithCancellationDelivery(ctx, events.CancellationDelivery{
+				IllTransactionID:  trCtx.event.IllTransactionID.String,
+				SupplierTaskID:    trCtx.event.ID,
+				RequesterActionID: trCtx.event.EventData.RequesterActionID,
+			})
+		}
 		response, err := c.HandleIllMessage(ctx, trCtx.selectedSupplierPeer, message)
 		if response != nil {
 			resData.IncomingMessage = response

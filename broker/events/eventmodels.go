@@ -42,28 +42,29 @@ const (
 type EventName string
 
 const (
-	EventNameSupplierAdded          EventName = "supplier-added"
-	EventNameSupplierMoved          EventName = "supplier-moved"
-	EventNameRequestTerminated      EventName = "request-terminated"
-	EventNameRequestReceived        EventName = "request-received"
-	EventNameLocateSuppliers        EventName = "locate-suppliers"
-	EventNameSelectSupplier         EventName = "select-supplier"
-	EventNameSupplierMsgReceived    EventName = "supplier-msg-received"
-	EventNameMessageRequester       EventName = "message-requester"
-	EventNameRequesterMsgReceived   EventName = "requester-msg-received"
-	EventNameMessageSupplier        EventName = "message-supplier"
-	EventNameConfirmRequesterMsg    EventName = "confirm-requester-msg"
-	EventNameConfirmSupplierMsg     EventName = "confirm-supplier-msg"
-	EventNameInvokeAction           EventName = "invoke-action"
-	EventNamePatronRequestMessage   EventName = "patron-request-message"
-	EventNameIllRequesterMessage    EventName = "ill-requester-message"
-	EventNameIllSupplierMessage     EventName = "ill-supplier-message"
-	EventNameLmsRequesterMessage    EventName = "lms-requester-message"
-	EventNameLmsSupplierMessage     EventName = "lms-supplier-message"
-	EventNameSendNotification       EventName = "send-notification"
-	EventNameCheckAvailability      EventName = "check-availability"
-	EventNameInvokeBatchAction      EventName = "invoke-batch-action"
-	EventNameInvokeBackgroundAction EventName = "invoke-background-action"
+	EventNameSupplierAdded           EventName = "supplier-added"
+	EventNameSupplierMoved           EventName = "supplier-moved"
+	EventNameRequestTerminated       EventName = "request-terminated"
+	EventNameRequestReceived         EventName = "request-received"
+	EventNameLocateSuppliers         EventName = "locate-suppliers"
+	EventNameSelectSupplier          EventName = "select-supplier"
+	EventNameSupplierMsgReceived     EventName = "supplier-msg-received"
+	EventNameMessageRequester        EventName = "message-requester"
+	EventNameRequesterMsgReceived    EventName = "requester-msg-received"
+	EventNameMessageSupplier         EventName = "message-supplier"
+	EventNameConfirmRequesterMsg     EventName = "confirm-requester-msg"
+	EventNameConfirmSupplierMsg      EventName = "confirm-supplier-msg"
+	EventNameInvokeAction            EventName = "invoke-action"
+	EventNamePatronRequestMessage    EventName = "patron-request-message"
+	EventNamePatronRequestStateEntry EventName = "patron-request-state-entry"
+	EventNameIllRequesterMessage     EventName = "ill-requester-message"
+	EventNameIllSupplierMessage      EventName = "ill-supplier-message"
+	EventNameLmsRequesterMessage     EventName = "lms-requester-message"
+	EventNameLmsSupplierMessage      EventName = "lms-supplier-message"
+	EventNameSendNotification        EventName = "send-notification"
+	EventNameCheckAvailability       EventName = "check-availability"
+	EventNameInvokeBatchAction       EventName = "invoke-batch-action"
+	EventNameInvokeBackgroundAction  EventName = "invoke-background-action"
 )
 
 type Signal string
@@ -99,6 +100,20 @@ const (
 type EventData struct {
 	CommonEventData
 	CustomData map[string]any `json:"customData,omitempty"`
+	// RequesterActionID links an outgoing requester cancellation to the action that sent it.
+	RequesterActionID string `json:"requesterActionId,omitempty"`
+	// ConditionalAction identifies an inline task fenced by its own lease.
+	ConditionalAction bool `json:"conditionalAction,omitempty"`
+	// ConditionalAttentionState is held from task creation through request finalization.
+	ConditionalAttentionState *pr_db.PatronRequestState `json:"conditionalAttentionState,omitempty"`
+	// ConditionalAttentionTypes protects the recovery marker against edits to the request.
+	ConditionalAttentionTypes *ConditionalAttentionTypes `json:"conditionalAttentionTypes,omitempty"`
+}
+
+// ConditionalAttentionTypes records the effective service and request types at state entry.
+type ConditionalAttentionTypes struct {
+	ServiceType string `json:"serviceType"`
+	RequestType string `json:"requestType"`
 }
 
 type CommonEventData struct {

@@ -73,11 +73,60 @@
         "AppliesTo": {
             "type": "object",
             "additionalProperties": false,
-            "description": "Criteria determining whether a state, action, or event applies to a request. When omitted, the element applies to all requests.",
+            "description": "All supplied criteria must match. Within each list, any value may match.",
             "properties": {
                 "serviceTypes": {
                     "type": "array",
-                    "description": "ISO 18626 service types for which this element applies.",
+                    "description": "ISO 18626 service types for which this condition matches.",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "#/definitions/StateModelServiceType"
+                    }
+                },
+                "requestTypes": {
+                    "type": "array",
+                    "description": "ISO 18626 request types for which this condition matches. An omitted request type is New.",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "$ref": "#/definitions/StateModelRequestType"
+                    }
+                },
+                "illConfig": {
+                    "$ref": "#/definitions/WorkflowIllConfigCondition"
+                }
+            },
+            "minProperties": 1
+        },
+        "StateModelRequestType": {
+            "type": "string",
+            "enum": [
+                "New",
+                "Retry",
+                "Reminder"
+            ]
+        },
+        "WorkflowIllConfigCondition": {
+            "type": "object",
+            "description": "Exact boolean matches against the local institution's resolved ILL settings. Both settings default to false.",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+                "autoAcceptRetry": {
+                    "type": "boolean"
+                },
+                "autoAcceptCancellation": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "PrimaryFor": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "serviceTypes": {
+                    "type": "array",
                     "minItems": 1,
                     "uniqueItems": true,
                     "items": {
@@ -213,10 +262,18 @@
                 "appliesTo": {
                     "$ref": "#/definitions/AppliesTo"
                 },
-                "primaryFor": {
+                "autoWhen": {
                     "allOf": [
                         {
                             "$ref": "#/definitions/AppliesTo"
+                        }
+                    ],
+                    "description": "Runs an eligible manual action on state entry when this condition matches. Requires a manual or omitted trigger."
+                },
+                "primaryFor": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/PrimaryFor"
                         }
                     ],
                     "description": "Makes this the primary action for the selected service types. At most one applicable action may be primary for a service type in a state."
@@ -287,7 +344,16 @@
             "required": [
                 "name"
             ],
-            "title": "Action"
+            "title": "Action",
+            "dependencies": {
+                "autoWhen": {
+                    "properties": {
+                        "trigger": {
+                            "const": "manual"
+                        }
+                    }
+                }
+            }
         },
         "Event": {
             "type": "object",

@@ -1,9 +1,11 @@
 package psservice
 
 import (
+	"context"
 	"errors"
 	"testing"
 
+	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/events"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	prservice "github.com/indexdata/crosslink/broker/patron_request/service"
@@ -37,7 +39,7 @@ func TestQueuePullslipPrintedEligibilityAndPartialFailure(t *testing.T) {
 	for _, failID := range []string{"", "first"} {
 		t.Run("failed="+failID, func(t *testing.T) {
 			bus := &printedBus{failID: failID}
-			err := QueuePullslipPrinted(bus, requests, nil, nil)
+			err := QueuePullslipPrinted(common.CreateExtCtxWithArgs(context.Background(), &common.LoggerArgs{}), &prservice.ActionMappingService{}, bus, requests, nil, nil)
 			if failID == "" {
 				assert.NoError(t, err)
 			} else {
@@ -50,7 +52,7 @@ func TestQueuePullslipPrintedEligibilityAndPartialFailure(t *testing.T) {
 
 func TestQueuePullslipPrintedInvalidModelDoesNotStopOtherRequests(t *testing.T) {
 	bus := &printedBus{}
-	err := QueuePullslipPrinted(bus, []pr_db.PatronRequest{
+	err := QueuePullslipPrinted(common.CreateExtCtxWithArgs(context.Background(), &common.LoggerArgs{}), &prservice.ActionMappingService{}, bus, []pr_db.PatronRequest{
 		{ID: "invalid", Side: prservice.SideLending, IllRequest: iso18626.Request{ServiceInfo: &iso18626.ServiceInfo{ServiceType: "unknown"}}},
 		{ID: "valid", Side: prservice.SideLending, State: prservice.LenderStateWillSupply},
 	}, nil, nil)

@@ -23,6 +23,14 @@ CREATE TABLE event
     FOREIGN KEY (event_name) REFERENCES event_config (event_name)
 );
 
+CREATE TABLE conditional_action_lease (
+    event_id VARCHAR PRIMARY KEY REFERENCES event (id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX conditional_action_lease_due_idx
+    ON conditional_action_lease (expires_at, event_id);
+
 CREATE TABLE batch_action_run (
     id VARCHAR PRIMARY KEY REFERENCES event (id) ON DELETE CASCADE,
     scheduled_task_id VARCHAR NOT NULL,

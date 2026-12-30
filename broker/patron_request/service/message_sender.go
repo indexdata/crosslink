@@ -121,6 +121,9 @@ func (ms *PatronRequestMessageSender) sendRequestingAgencyMessageTo(ctx common.E
 		Note:   note,
 	}
 	w := NewResponseCaptureWriter()
+	if action == iso18626.TypeActionCancel {
+		ctx = handler.WithRequesterActionID(ctx, parentEventID)
+	}
 	ms.iso18626Handler.HandleRequestingAgencyMessage(ctx, illMessage, w)
 	result := &events.EventResult{CommonEventData: events.CommonEventData{
 		OutgoingMessage: illMessage,

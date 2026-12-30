@@ -1,6 +1,7 @@
 package prservice
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/indexdata/crosslink/broker/ncipclientv1"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/patron_request/proapi"
+	"github.com/indexdata/crosslink/broker/repo"
 	"github.com/indexdata/crosslink/broker/service"
 	"github.com/indexdata/crosslink/broker/shim"
 	dirapi "github.com/indexdata/crosslink/directory/api"
@@ -36,6 +38,7 @@ import (
 )
 
 const COMP = "pr_action_service"
+const workflowSystemUser = "system"
 
 const duplicateCheckKey = "duplicateCheck"
 
@@ -161,7 +164,7 @@ func CreatePatronRequestActionService(prRepo pr_db.PrRepo, illRepo ill_db.IllRep
 		illRepo:                illRepo,
 		eventBus:               eventBus,
 		lmsCreator:             lmsCreator,
-		actionMappingService:   ActionMappingService{SMService: &StateModelService{}},
+		actionMappingService:   NewActionMappingService(illRepo, directoryLookupAdapter),
 		emailService:           emailService,
 		lookupAdapterFactory:   lookupAdapterFactory,
 		directoryLookupAdapter: directoryLookupAdapter,
@@ -239,7 +242,7 @@ func (a *PatronRequestActionService) handleInvokeAction(ctx common.ExtendedConte
 	if err != nil {
 		return logActionErrorAndReturnResult(ctx, "failed to read patron request", err)
 	}
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, pr)
 	if err != nil {
 		return logActionErrorAndReturnResult(ctx, "failed to load state model", err)
 	}
@@ -640,6 +643,11 @@ func (a *PatronRequestActionService) finalizeActionExecution(ctx common.Extended
 
 	var successorPr pr_db.PatronRequest
 	err := a.prRepo.WithTxFunc(ctx, func(repo pr_db.PrRepo) error {
+		if event.EventData.ConditionalAttentionState != nil {
+			if err := repo.SetConditionalAttentionRecoveryState(ctx, event.ID, currentPr.ID, nil); err != nil {
+				return fmt.Errorf("clear conditional action attention recovery: %w", err)
+			}
+		}
 		var err error
 		if execResult.successorPr.ID != "" {
 			successorPr, err = repo.CreatePatronRequest(ctx, pr_db.CreatePatronRequestParams(execResult.successorPr))
@@ -695,64 +703,214 @@ func (a *PatronRequestActionService) finalizeActionExecution(ctx common.Extended
 }
 
 func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.ExtendedContext, pr pr_db.PatronRequest, parentEventID *string, user string) error {
-	actionMapping, err := a.actionMappingService.GetActionMapping(pr.IllRequest)
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, pr)
 	if err != nil {
 		return err
 	}
-	autoActions := actionMapping.GetAutoActionsForState(pr)
-	if len(autoActions) == 0 {
-		return nil
-	}
+	return a.runStateEntryActions(ctx, pr, actionMapping, actionMapping.GetAutoActionsForState(pr), parentEventID, user)
+}
 
-	currentState := pr.State
-	for _, action := range autoActions {
+type cancellationDeliveryKey struct{}
+
+// WithCancellationDelivery identifies the forwarded Cancel whose acknowledgement
+// must precede automatic supplier acceptance.
+func WithCancellationDelivery(ctx common.ExtendedContext, delivery events.CancellationDelivery) common.ExtendedContext {
+	args := ctx.LoggerArgs()
+	return common.CreateExtCtxWithArgs(context.WithValue(ctx, cancellationDeliveryKey{}, delivery), &args)
+}
+
+func (a *PatronRequestActionService) runStateEntryActions(ctx common.ExtendedContext, pr pr_db.PatronRequest, mapping *ActionMapping, actions []proapi.ModelAction, parentEventID *string, user string) error {
+	conditionalParentID := parentEventID
+	// Each action reloads the request before execution. Keep the same entry
+	// snapshot and settings for the entire chain.
+	for i, action := range actions {
 		actionName := pr_db.PatronRequestAction(action.Name)
-		data := events.EventData{
-			CommonEventData: events.CommonEventData{Action: &actionName, User: user},
-			CustomData:      withStaticActionParams(nil, action.Params),
-		}
-		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
-		if err != nil {
-			return &autoActionFailure{action: actionName, msg: err.Error()}
-		}
-
-		autoEvent := events.Event{
-			ID:              eventID,
-			PatronRequestID: pgtype.Text{String: pr.ID, Valid: true},
-			EventData:       data,
-		}
-		// Auto actions execute inline here to preserve synchronous state-transition semantics.
-		completedEvent, err := a.processInvokeActionTask(ctx, autoEvent)
-		if err != nil {
-			return &autoActionFailure{action: actionName, msg: err.Error()}
-		}
-		actionResult := completedEvent.ResultData.ActionResult
-		if actionResult != nil && actionResult.ChildActionError != nil {
-			return &autoActionFailure{action: actionName, msg: *actionResult.ChildActionError}
-		}
-		if completedEvent.EventStatus != events.EventStatusSuccess {
-			// The finalizer records tolerance only after persistence succeeds.
-			// Outcome bindings, including self-transitions, do not affect it.
-			if actionResult == nil || !actionResult.ContinuationAllowed ||
-				(completedEvent.EventStatus != events.EventStatusError && completedEvent.EventStatus != events.EventStatusProblem) {
-				return &autoActionFailure{
-					action: actionName,
-					msg:    fmt.Sprintf("auto action %s failed with status %s%s", actionName, completedEvent.EventStatus, autoActionErrorSuffix(completedEvent)),
+		actionParentID := parentEventID
+		if action.AutoWhen != nil {
+			if conditionalParentID == nil {
+				// Staff-created requests can enter their initial state before any task exists.
+				data := events.EventData{CommonEventData: events.CommonEventData{User: user}, CustomData: map[string]any{"state": pr.State}}
+				id, err := a.eventBus.CreateNotice(pr.ID, events.EventNamePatronRequestStateEntry, data, events.EventStatusSuccess, events.EventDomainPatronRequest, events.SignalObservers)
+				if err != nil {
+					err = errors.Join(fmt.Errorf("record patron request state entry: %w", err), a.restoreConditionalActionAttention(ctx, pr, actionName))
+					return &autoActionFailure{action: actionName, msg: err.Error()}
 				}
+				conditionalParentID = &id
 			}
+			actionParentID = conditionalParentID
 		}
-
-		updatedPr, err := a.prRepo.GetPatronRequestById(ctx, pr.ID)
-		if err != nil {
-			return &autoActionFailure{action: actionName, msg: err.Error()}
-		}
-		stateChanged := updatedPr.State != currentState
-		if stateChanged {
+		if delivery, ok := ctx.Value(cancellationDeliveryKey{}).(events.CancellationDelivery); ok &&
+			pr.Side == SideLending && actionName == LenderActionAcceptCancel && action.AutoWhen != nil {
+			err := a.eventBus.DeferConditionalCancellation(ctx, pr.ID, actionParentID, conditionalActionData(pr, action), delivery,
+				a.conditionalActionHandler(pr, mapping, actionName),
+				func(ctx common.ExtendedContext, completed events.Event, err error) {
+					if proceed, _ := a.continueAfterStateEntryAction(ctx, pr, actionName, completed, err); proceed {
+						_ = a.runStateEntryActions(ctx, pr, mapping, actions[i+1:], parentEventID, user)
+					}
+				})
+			if err != nil {
+				err = errors.Join(err, a.restoreConditionalActionAttention(ctx, pr, actionName))
+				ctx.Logger().Error("failed to schedule automatic cancellation", "error", err)
+			}
 			return nil
 		}
+		completed, err := a.runStateEntryAction(ctx, pr, mapping, action, actionParentID, user)
+		if proceed, err := a.continueAfterStateEntryAction(ctx, pr, actionName, completed, err); !proceed {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *PatronRequestActionService) continueAfterStateEntryAction(ctx common.ExtendedContext, pr pr_db.PatronRequest, action pr_db.PatronRequestAction, completed events.Event, err error) (bool, error) {
+	if err != nil {
+		return false, &autoActionFailure{action: action, msg: err.Error()}
+	}
+	actionResult := completed.ResultData.ActionResult
+	if actionResult != nil && actionResult.ChildActionError != nil {
+		return false, &autoActionFailure{action: action, msg: *actionResult.ChildActionError}
+	}
+	if completed.EventStatus != events.EventStatusSuccess {
+		// The finalizer records tolerance only after persistence succeeds.
+		// Outcome bindings, including self-transitions, do not affect it.
+		if actionResult == nil || !actionResult.ContinuationAllowed ||
+			(completed.EventStatus != events.EventStatusError && completed.EventStatus != events.EventStatusProblem) {
+			return false, &autoActionFailure{
+				action: action,
+				msg:    fmt.Sprintf("auto action %s failed with status %s%s", action, completed.EventStatus, autoActionErrorSuffix(completed)),
+			}
+		}
 	}
 
-	return nil
+	updatedPr, err := a.prRepo.GetPatronRequestById(ctx, pr.ID)
+	if err != nil {
+		return false, &autoActionFailure{action: action, msg: err.Error()}
+	}
+	return updatedPr.State == pr.State, nil
+}
+
+func conditionalActionData(pr pr_db.PatronRequest, action proapi.ModelAction) events.EventData {
+	actionName := pr_db.PatronRequestAction(action.Name)
+	return events.EventData{
+		CommonEventData:           events.CommonEventData{Action: &actionName, User: workflowSystemUser},
+		CustomData:                withStaticActionParams(nil, action.Params),
+		ConditionalAttentionState: &pr.State,
+		ConditionalAttentionTypes: &events.ConditionalAttentionTypes{
+			ServiceType: string(workflowServiceType(pr.IllRequest)),
+			RequestType: string(workflowRequestType(pr.IllRequest)),
+		},
+	}
+}
+
+func (a *PatronRequestActionService) conditionalActionHandler(pr pr_db.PatronRequest, mapping *ActionMapping, action pr_db.PatronRequestAction) func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult) {
+	return func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+		current, err := a.updateConditionalActionAttention(ctx, pr, action, event.ID, false)
+		if err != nil {
+			return logActionErrorAndReturnResult(ctx, "failed to prepare conditional action", err)
+		}
+		if !ownsConditionalAttention(ctx, event.ID) {
+			event.EventData.ConditionalAttentionState = nil
+		}
+		return a.executeAction(ctx, event, mapping, current, action)
+	}
+}
+
+// runStateEntryAction uses the state-entry mapping for conditional execution.
+// The action and the eligibility snapshot belong to this transition only.
+func (a *PatronRequestActionService) runStateEntryAction(ctx common.ExtendedContext, pr pr_db.PatronRequest, mapping *ActionMapping, action proapi.ModelAction, parentEventID *string, user string) (completed events.Event, err error) {
+	actionName := pr_db.PatronRequestAction(action.Name)
+	conditional := action.AutoWhen != nil
+	attentionManagedByTask := false
+	if conditional {
+		defer func() {
+			if errors.Is(err, repo.ErrBatchLeaseLost) || errors.Is(err, repo.ErrConditionalActionLeaseLost) {
+				return // An abandoned task no longer owns recovery.
+			}
+			if !attentionManagedByTask && (err != nil || completed.EventStatus != events.EventStatusSuccess) {
+				err = errors.Join(err, a.restoreConditionalActionAttention(ctx, pr, actionName))
+			}
+		}()
+	}
+	data := events.EventData{
+		CommonEventData: events.CommonEventData{Action: &actionName, User: user},
+		CustomData:      withStaticActionParams(nil, action.Params),
+	}
+	if !conditional {
+		eventID, err := a.eventBus.CreateTask(pr.ID, events.EventNameInvokeAction, data, events.EventDomainPatronRequest, parentEventID, events.SignalInline)
+		if err != nil {
+			return events.Event{}, err
+		}
+		autoEvent := events.Event{ID: eventID, PatronRequestID: getDbText(pr.ID), EventData: data}
+		return a.processInvokeActionTask(ctx, autoEvent)
+	}
+	handler := a.conditionalActionHandler(pr, mapping, actionName)
+	return a.eventBus.ProcessConditionalActionTask(ctx, pr.ID, parentEventID, conditionalActionData(pr, action), func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+		attentionManagedByTask = ownsConditionalAttention(ctx, event.ID)
+		return handler(ctx, event)
+	})
+}
+
+func ownsConditionalAttention(ctx common.ExtendedContext, taskID string) bool {
+	return repo.BatchWorker(ctx) != "" || (taskID != "" && repo.ConditionalActionTask(ctx) == taskID)
+}
+
+func (a *PatronRequestActionService) restoreConditionalActionAttention(ctx common.ExtendedContext, pr pr_db.PatronRequest, action pr_db.PatronRequestAction) error {
+	// Restore the queue flag even when the caller disconnected during an ordinary task.
+	if repo.BatchWorker(ctx) == "" {
+		recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		args := ctx.LoggerArgs()
+		ctx = common.CreateExtCtxWithArgs(recoveryCtx, &args)
+	}
+	_, err := a.updateConditionalActionAttention(ctx, pr, action, "", true)
+	return err
+}
+
+func (a *PatronRequestActionService) updateConditionalActionAttention(ctx common.ExtendedContext, entered pr_db.PatronRequest, action pr_db.PatronRequestAction, taskID string, failed bool) (current pr_db.PatronRequest, err error) {
+	err = a.prRepo.WithTxFunc(ctx, func(tx pr_db.PrRepo) error {
+		if !failed && ownsConditionalAttention(ctx, taskID) {
+			if err := tx.SetConditionalAttentionRecoveryState(ctx, taskID, entered.ID, &entered.State); err != nil {
+				return err
+			}
+		}
+		var err error
+		current, err = tx.GetPatronRequestByIdForUpdate(ctx, entered.ID)
+		if err != nil {
+			return err
+		}
+		if current.State != entered.State {
+			if failed {
+				return nil
+			}
+			return errors.New("conditional action state has changed")
+		}
+		if workflowServiceType(current.IllRequest) != workflowServiceType(entered.IllRequest) ||
+			workflowRequestType(current.IllRequest) != workflowRequestType(entered.IllRequest) {
+			if failed {
+				return nil
+			}
+			return errors.New("conditional action service or request type has changed")
+		}
+		if failed && current.LastAction.String == string(action) && current.NeedsAttention &&
+			(current.LastActionResult.String == string(events.EventStatusError) || current.LastActionResult.String == string(events.EventStatusProblem)) {
+			return nil // The action finalizer already recorded this failure.
+		}
+		if !failed && !current.NeedsAttention {
+			return nil
+		}
+		current.NeedsAttention = failed
+		if failed {
+			current.LastAction = getDbText(string(action))
+			current.LastActionOutcome = getDbText(ActionOutcomeFailure)
+			current.LastActionResult = getDbText(string(events.EventStatusError))
+		}
+		current, err = tx.UpdatePatronRequest(ctx, pr_db.UpdatePatronRequestParams(current))
+		return err
+	})
+	if err != nil {
+		err = fmt.Errorf("update staff attention for conditional action %s: %w", action, err)
+	}
+	return current, err
 }
 
 func autoActionErrorSuffix(event events.Event) string {
@@ -1506,18 +1664,6 @@ func (a *PatronRequestActionService) createSuccessorBorrowingRequest(ctx common.
 		status, result := logActionErrorAndReturnResult(ctx, "failed to clone IllRequest for successor request", err)
 		return actionExecutionResult{status: status, result: result, pr: pr}
 	}
-	actionMapping, err := a.actionMappingService.GetActionMapping(successorPr.IllRequest)
-	if err != nil {
-		status, result := logActionErrorAndReturnResult(ctx, "failed to load state model for successor request", err)
-		return actionExecutionResult{status: status, result: result, pr: pr}
-	}
-	borrowerInitialState, ok := actionMapping.GetInitialState(SideBorrowing)
-	if !ok {
-		status, result := logActionErrorAndReturnResult(ctx, "no initial state defined for borrower side", errors.New("invalid state model"))
-		return actionExecutionResult{status: status, result: result, pr: pr}
-	}
-	successorPr.State = borrowerInitialState
-	successorPr.TerminalState = actionMapping.IsTerminalState(successorPr)
 	prefix, err := a.RequestIdPrefix(ctx, pr.RequesterSymbol.String)
 	if err != nil {
 		status, result := logActionErrorAndReturnResult(ctx, "invalid requester symbol for successor request", err)
@@ -1543,6 +1689,18 @@ func (a *PatronRequestActionService) createSuccessorBorrowingRequest(ctx common.
 		successorPr.IllRequest.Header.SupplyingAgencyRequestId = ""
 	}
 	successorPr.IllRequest.ServiceInfo.RequestType = &requestType
+	actionMapping, err := a.actionMappingService.ForRequest(ctx, successorPr)
+	if err != nil {
+		status, result := logActionErrorAndReturnResult(ctx, "failed to load state model for successor request", err)
+		return actionExecutionResult{status: status, result: result, pr: pr}
+	}
+	borrowerInitialState, ok := actionMapping.GetInitialState(SideBorrowing)
+	if !ok {
+		status, result := logActionErrorAndReturnResult(ctx, "no initial state defined for borrower side", errors.New("invalid state model"))
+		return actionExecutionResult{status: status, result: result, pr: pr}
+	}
+	successorPr.State = borrowerInitialState
+	successorPr.TerminalState = actionMapping.IsTerminalState(successorPr)
 	successorPr.IllRequest.Header.Timestamp = utils.XSDDateTime{Time: successorPr.CreatedAt.Time}
 	successorPr.PrevReqID = getDbTextPtr(&pr.ID)
 	successorPr.Language = pr.Language

@@ -3,9 +3,11 @@ package events
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/repo"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type EventRepo interface {
@@ -14,7 +16,18 @@ type EventRepo interface {
 	UpdateEventLifecycle(ctx common.ExtendedContext, params UpdateEventLifecycleParams) (Event, error)
 	GetEvent(ctx common.ExtendedContext, id string) (Event, error)
 	GetEventForUpdate(ctx common.ExtendedContext, id string) (Event, error)
+	GetRequesterConfirmationForSupplierTask(ctx common.ExtendedContext, args GetRequesterConfirmationForSupplierTaskParams) (Event, error)
+	MatchesEventResult(ctx common.ExtendedContext, id string, result EventResult) (bool, error)
 	GetOlderIncompleteEvent(ctx common.ExtendedContext, event Event) (Event, error)
+	// CreateConditionalActionLease persists ownership in the task creation transaction.
+	CreateConditionalActionLease(ctx common.ExtendedContext, id string) error
+	// LockConditionalActionLease reports whether the locked lease is still active.
+	LockConditionalActionLease(ctx common.ExtendedContext, id string) (bool, error)
+	// RenewConditionalActionLease extends an active lease and returns its local deadline.
+	RenewConditionalActionLease(ctx common.ExtendedContext, id string) (time.Time, error)
+	// ReleaseConditionalActionLease removes the locked lease after task settlement.
+	ReleaseConditionalActionLease(ctx common.ExtendedContext, id string) error
+	RestoreConditionalAttention(ctx common.ExtendedContext, workerID, taskID pgtype.Text) error
 	// ClaimEventForSignal atomically clears and claims one pending lifecycle signal.
 	ClaimEventForSignal(ctx common.ExtendedContext, id string, signal Signal) (Event, error)
 	Notify(ctx common.ExtendedContext, eventId string, signal Signal, target SignalTarget) error
@@ -54,6 +67,20 @@ func (r *PgEventRepo) GetEvent(ctx common.ExtendedContext, id string) (Event, er
 func (r *PgEventRepo) GetEventForUpdate(ctx common.ExtendedContext, id string) (Event, error) {
 	row, err := r.queries.GetEventForUpdate(ctx, r.GetConnOrTx(), id)
 	return row.Event, err
+}
+
+func (r *PgEventRepo) GetRequesterConfirmationForSupplierTask(ctx common.ExtendedContext, args GetRequesterConfirmationForSupplierTaskParams) (Event, error) {
+	row, err := r.queries.GetRequesterConfirmationForSupplierTask(ctx, r.GetConnOrTx(), args)
+	return row.Event, err
+}
+
+// MatchesEventResult compares committed JSON values independently of object field order.
+func (r *PgEventRepo) MatchesEventResult(ctx common.ExtendedContext, id string, result EventResult) (bool, error) {
+	expected, err := json.Marshal(result)
+	if err != nil {
+		return false, fmt.Errorf("encode expected event result: %w", err)
+	}
+	return r.queries.MatchesEventResult(ctx, r.GetConnOrTx(), MatchesEventResultParams{ID: id, Expected: expected})
 }
 
 func (r *PgEventRepo) GetOlderIncompleteEvent(ctx common.ExtendedContext, event Event) (Event, error) {

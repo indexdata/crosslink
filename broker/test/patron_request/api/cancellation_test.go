@@ -20,6 +20,7 @@ import (
 	test "github.com/indexdata/crosslink/broker/test/utils"
 	dirapi "github.com/indexdata/crosslink/directory/api"
 	"github.com/indexdata/crosslink/iso18626"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -133,4 +134,68 @@ func TestRequesterCancellationReasonPersistsThroughSupplierAcceptance(t *testing
 	assert.Equal(t, "InvalidUser", borrowing.CancellationReason.String)
 	assertAPIReason(requester.Id, "borrowing", requesterSymbol)
 	assertAPIReason(supplierID, "lending", supplierSymbol)
+}
+
+func TestAutomaticCancellationWaitsForRequesterAcknowledgement(t *testing.T) {
+	for _, mode := range []common.BrokerMode{common.BrokerModeOpaque, common.BrokerModeTransparent} {
+		t.Run(string(mode), func(t *testing.T) {
+			ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+			requesterSymbol := "ISIL:REQ" + uuid.NewString()
+			supplierSymbol := "ISIL:SUP" + uuid.NewString()
+			apptest.CreatePeerWithModeAndVendor(t, illRepo, requesterSymbol, adapter.MOCK_PEER_URL, string(mode), dirapi.CrossLink, dirapi.Entry{}, requesterSymbol)
+			apptest.CreatePeerWithModeAndVendor(t, illRepo, supplierSymbol, adapter.MOCK_PEER_URL, string(mode), dirapi.CrossLink,
+				dirapi.Entry{IllConfig: &dirapi.IllConfig{AutoAcceptCancellation: new(true)}}, supplierSymbol)
+			body, err := json.Marshal(proapi.CreatePatronRequest{
+				RequesterSymbol: &requesterSymbol,
+				Patron:          new("p1"),
+				IllRequest: iso18626.Request{
+					BibliographicInfo: iso18626.BibliographicInfo{
+						SupplierUniqueRecordId: "return-" + supplierSymbol + "::AUTO-CANCEL",
+						Title:                  "Automatic cancellation ordering",
+					},
+					ServiceInfo: &iso18626.ServiceInfo{ServiceType: iso18626.TypeServiceTypeLoan},
+				},
+			})
+			require.NoError(t, err)
+			var requester proapi.PatronRequest
+			require.NoError(t, json.Unmarshal(httpRequest(t, http.MethodPost, basePath, body, http.StatusCreated), &requester))
+			requestPath := basePath + "/" + requester.Id
+			params := "?side=borrowing&symbol=" + requesterSymbol
+			require.True(t, test.WaitForPredicateToBeTrue(func() bool {
+				borrower, err := prRepo.GetPatronRequestById(ctx, requester.Id)
+				if err != nil || borrower.State != prservice.BorrowerStateWillSupply {
+					return false
+				}
+				supplier, err := prRepo.GetLendingRequestBySupplierSymbolAndRequesterReqId(ctx, supplierSymbol, requester.Id)
+				if err != nil || supplier.State != prservice.LenderStateWillSupply {
+					return false
+				}
+				transaction, err := illRepo.GetIllTransactionByRequesterRequestId(ctx, pgtype.Text{String: requester.Id, Valid: true})
+				if err != nil {
+					return false
+				}
+				selected, err := illRepo.GetSelectedSupplierForIllTransaction(ctx, transaction.ID)
+				return err == nil && selected.LastAction.Valid && selected.LastAction.String != ""
+			}), "the original request reaches WillSupply and the original delivery is recorded")
+
+			body, err = json.Marshal(proapi.ExecuteAction{Action: string(prservice.BorrowerActionCancelRequest)})
+			require.NoError(t, err)
+			var result proapi.ActionResult
+			require.NoError(t, json.Unmarshal(httpRequest(t, http.MethodPost, requestPath+"/action"+params, body, http.StatusOK), &result))
+			require.Equal(t, string(events.EventStatusSuccess), result.Result)
+			require.NotNil(t, result.ToState)
+			require.Equal(t, string(prservice.BorrowerStateCancelPending), *result.ToState)
+
+			require.True(t, test.WaitForPredicateToBeTrue(func() bool {
+				borrower, err := prRepo.GetPatronRequestById(ctx, requester.Id)
+				if err != nil || borrower.State != prservice.BorrowerStateCancelled {
+					return false
+				}
+				supplier, err := prRepo.GetLendingRequestBySupplierSymbolAndRequesterReqId(ctx, supplierSymbol, requester.Id)
+				return err == nil && supplier.State == prservice.LenderStateCancelled &&
+					supplier.LastAction.String == string(prservice.LenderActionAcceptCancel) &&
+					supplier.LastActionResult.String == string(events.EventStatusSuccess)
+			}), "the supplier accepts automatically and the borrower applies the reply")
+		})
+	}
 }
