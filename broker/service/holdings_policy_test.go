@@ -86,10 +86,12 @@ func TestAvailabilityPolicyReevaluation(t *testing.T) {
 		missingAdapter, invalidConfig, unconfigured bool
 		want                                        string
 		wantCall                                    string
+		wantLocation, wantShelving                  string
 		skipped                                     bool
 	}{
-		{name: "select best eligible", holdings: []catalog.Holding{{ItemId: "blocked", Location: "blocked"}, {ItemId: "ordinary", CallNumber: "ordinary call"}, {ItemId: "best", Location: "preferred", CallNumber: "best call"}}, want: "best", wantCall: "best call"},
-		{name: "eligible without item clears selection", holdings: []catalog.Holding{{Location: "preferred"}}},
+		{name: "select best eligible", holdings: []catalog.Holding{{ItemId: "blocked", Location: "blocked"}, {ItemId: "ordinary", CallNumber: "ordinary call"}, {ItemId: "best", Location: "preferred", ShelvingLocation: "Floor 2", CallNumber: "best call"}}, want: "best", wantCall: "best call", wantLocation: "preferred", wantShelving: "Floor 2"},
+		{name: "eligible without item clears selection", holdings: []catalog.Holding{{Location: "preferred"}}, wantLocation: "preferred"},
+		{name: "eligible without item keeps call number", holdings: []catalog.Holding{{Location: "preferred", ShelvingLocation: "Floor 2", CallNumber: "shelf call"}}, wantCall: "shelf call", wantLocation: "preferred", wantShelving: "Floor 2"},
 		{name: "all excluded", holdings: []catalog.Holding{{ItemId: "blocked", Location: "blocked"}}, skipped: true},
 		{name: "no holdings", skipped: true},
 		{name: "no policy lookup failure retains fallback", noPolicy: true, lookupErr: true},
@@ -99,13 +101,13 @@ func TestAvailabilityPolicyReevaluation(t *testing.T) {
 		{name: "missing adapter", missingAdapter: true},
 		{name: "save failure", saveErr: true},
 		{name: "invalid configuration clears selection", invalidConfig: true},
-		{name: "central selection survives absent availability", unconfigured: true, want: "stale", wantCall: "stale call"},
+		{name: "central selection survives absent availability", unconfigured: true, want: "stale", wantCall: "stale call", wantLocation: "stale location", wantShelving: "stale shelving"},
 		{name: "no policy does not select", noPolicy: true, holdings: []catalog.Holding{{ItemId: "raw"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var entry dirapi.Entry
 			require.NoError(t, json.Unmarshal([]byte(`{"catalogConfig":{"sru":{"address":"https://catalog.example/sru"}},"holdingsPolicy":{"locations":[{"code":"blocked","supplyPreference":-1},{"code":"preferred","supplyPreference":5}]}}`), &entry))
-			repo := &availabilityPolicyRepo{peer: ill_db.Peer{CustomData: entry}, supplier: ill_db.LocatedSupplier{ID: "sup", SupplierID: "peer", IllTransactionID: "ill", SupplierStatus: ill_db.SupplierStateSelectedPg, LocalID: pgtype.Text{String: "bib", Valid: true}, ItemID: pgtype.Text{String: "stale", Valid: true}, CallNumber: pgtype.Text{String: "stale call", Valid: true}, HoldingsPolicyResolved: pgtype.Bool{Bool: true, Valid: true}}}
+			repo := &availabilityPolicyRepo{peer: ill_db.Peer{CustomData: entry}, supplier: ill_db.LocatedSupplier{ID: "sup", SupplierID: "peer", IllTransactionID: "ill", SupplierStatus: ill_db.SupplierStateSelectedPg, LocalID: pgtype.Text{String: "bib", Valid: true}, ItemID: pgtype.Text{String: "stale", Valid: true}, CallNumber: pgtype.Text{String: "stale call", Valid: true}, Location: pgtype.Text{String: "stale location", Valid: true}, ShelvingLocation: pgtype.Text{String: "stale shelving", Valid: true}, HoldingsPolicyResolved: pgtype.Bool{Bool: true, Valid: true}}}
 			if tc.noPolicy {
 				repo.peer.CustomData.HoldingsPolicy = nil
 			}
@@ -150,6 +152,8 @@ func TestAvailabilityPolicyReevaluation(t *testing.T) {
 			require.Equal(t, tc.wantCall, repo.supplier.CallNumber.String)
 			require.Equal(t, tc.wantCall != "", repo.supplier.CallNumber.Valid)
 			require.Equal(t, tc.want != "", repo.supplier.ItemID.Valid)
+			require.Equal(t, pgtype.Text{String: tc.wantLocation, Valid: tc.wantLocation != ""}, repo.supplier.Location)
+			require.Equal(t, pgtype.Text{String: tc.wantShelving, Valid: tc.wantShelving != ""}, repo.supplier.ShelvingLocation)
 			require.Equal(t, "bib", repo.supplier.LocalID.String)
 			require.Equal(t, tc.skipped, repo.supplier.SupplierStatus == ill_db.SupplierStateSkippedPg)
 			if !tc.noPolicy && !tc.invalidConfig && !tc.unconfigured {
@@ -170,7 +174,7 @@ func TestLocateSuppliersPolicyStage(t *testing.T) {
 			repo.peers[0].CustomData = entry
 			lookup := &catalog.MockLookupAdapter{Holdings: []catalog.Holding{
 				{Symbol: "ISIL:SUP1", LocalIdentifier: "first-bib", ItemId: "blocked-item", Location: "blocked", CallNumber: "blocked call"},
-				{Symbol: "ISIL:SUP1", LocalIdentifier: "second-bib", ItemId: "eligible-item", CallNumber: "eligible call"},
+				{Symbol: "ISIL:SUP1", LocalIdentifier: "second-bib", ItemId: "eligible-item", Location: "MAIN", ShelvingLocation: "Stacks", CallNumber: "eligible call"},
 			}}
 			directory := new(adapter.MockDirectoryLookupAdapter)
 			factory := NewLookupAdapterFactory(repo, directory, "", globalSources(lookup), nil)
@@ -201,11 +205,15 @@ func TestLocateSuppliersPolicyStage(t *testing.T) {
 			if deferred {
 				require.Equal(t, "first-bib", selected.LocalID.String)
 				require.False(t, selected.ItemID.Valid)
-				require.False(t, selected.CallNumber.Valid)
+				require.Equal(t, "blocked call", selected.CallNumber.String)
+				require.Equal(t, "blocked", selected.Location.String)
+				require.False(t, selected.ShelvingLocation.Valid)
 			} else {
 				require.Equal(t, "second-bib", selected.LocalID.String)
 				require.Equal(t, "eligible-item", selected.ItemID.String)
 				require.Equal(t, "eligible call", selected.CallNumber.String)
+				require.Equal(t, "MAIN", selected.Location.String)
+				require.Equal(t, "Stacks", selected.ShelvingLocation.String)
 			}
 		})
 	}

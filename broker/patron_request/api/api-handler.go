@@ -857,7 +857,21 @@ func (a *PatronRequestApiHandler) invokeActionAndWriteResponse(w http.ResponseWr
 	if completedEvent.ResultData.Note != "" {
 		result.Message = &completedEvent.ResultData.Note
 	}
+	if actionResult := completedEvent.ResultData.ActionResult; actionResult != nil && actionResult.PickLocationChange != nil {
+		result.PickLocationChange = toApiPickLocationChange(*actionResult.PickLocationChange)
+	}
 	api.WriteJsonResponse(w, result)
+}
+
+func toApiPickLocationChange(change events.PickLocationChange) *proapi.PickLocationChange {
+	ref := func(r events.PickLocationRef) proapi.PickLocationRef {
+		var name *string
+		if r.Name != "" {
+			name = &r.Name
+		}
+		return proapi.PickLocationRef{Id: r.ID, Name: name}
+	}
+	return &proapi.PickLocationChange{Previous: ref(change.Previous), New: ref(change.New)}
 }
 
 func (a *PatronRequestApiHandler) GetPatronRequestsIdEvents(w http.ResponseWriter, r *http.Request, id string, params proapi.GetPatronRequestsIdEventsParams) {
@@ -1476,6 +1490,7 @@ func toApiPatronRequest(r *http.Request, request pr_db.PatronRequestSearchView) 
 		Patron:                    toString(request.Patron),
 		RequesterSymbol:           toString(request.RequesterSymbol),
 		RequesterPickupLocationId: toPickupLocationID(request.RequesterPickupLocationID),
+		SupplierPickLocationId:    toPickupLocationID(request.SupplierPickLocationID),
 		DueDate:                   toLoanDate(request.DueAt),
 		SupplierSymbol:            toString(request.SupplierSymbol),
 		IllRequest:                request.IllRequest,

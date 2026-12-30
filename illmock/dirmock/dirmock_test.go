@@ -158,6 +158,7 @@ func TestMatchQueries(t *testing.T) {
 		Type:        &entryType,
 		Parent:      &parent,
 		Symbols:     &symbols,
+		LmsConfig:   &directory.LmsConfig{PickLocationCodes: &[]string{"MAIN", "A*1"}},
 	}
 
 	for _, testcase := range []struct {
@@ -183,6 +184,13 @@ func TestMatchQueries(t *testing.T) {
 		{`parentSymbol > AUTH:PARENT`, false, "unsupported relation > for parentSymbol"},
 		{`symbol all "AUTH:ONE AUTH:TWO"`, false, "unsupported relation all for symbol"},
 		{`symbol > AUTH:ONE`, false, "unsupported relation > for symbol"},
+		{`pickLocationCode == MAIN`, true, ""},
+		{`pickLocationCode == main`, false, ""},
+		{`pickLocationCode == "A\*1"`, true, ""},
+		{`pickLocationCode == "MA*"`, false, "masking op * unsupported"},
+		{`pickLocationCode = "MA*"`, true, ""},
+		{`symbol any "AUTH:ONE" and pickLocationCode == MAIN`, true, ""},
+		{`pickLocationCode > MAIN`, false, "unsupported relation > for pickLocationCode"},
 		{`foo = value`, false, "unsupported index foo"},
 		{`name = "Alpha*" and tenant = tenant-a`, true, ""},
 		{`name = "Beta*" or symbol = AUTH:TWO`, true, ""},

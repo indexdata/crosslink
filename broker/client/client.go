@@ -769,6 +769,7 @@ func (c *Iso18626Client) createAndSendRequestOrRequestingAgencyMessage(ctx commo
 			return events.LogErrorAndReturnResult(ctx, "unresolved holdings policy", err)
 		}
 		message, action = createRequestMessage(trCtx)
+		warnUnsentLocations(ctx, trCtx.selectedSupplier)
 	} else {
 		message, action, err = createRequestingAgencyMessage(trCtx)
 		if err != nil {
@@ -797,28 +798,50 @@ func createRequestMessage(trCtx transactionContext) (*iso18626.ISO18626Message, 
 		populateRequesterInfo(message, requesterName, deliveryAddress, email)
 	}
 	populateDeliveryAddress(message, deliveryAddress, email)
+	// Rota candidates share the stored request's SupplierInfo slice.
+	message.Request.SupplierInfo = append([]iso18626.SupplierInfo(nil), message.Request.SupplierInfo...)
+	// Stale holdings would prevent populateSupplierInfo from adding supplier details.
+	for i := range message.Request.SupplierInfo {
+		message.Request.SupplierInfo[i].BibliographicRecordId = nil
+		message.Request.SupplierInfo[i].CallNumber = ""
+		message.Request.SupplierInfo[i].SummaryHoldings = ""
+	}
 	if common.IllConfigBool(trCtx.selectedSupplierPeer.CustomData, appendSupplierInfo, func(c dirapi.IllConfig) *bool { return c.IncludeSupplierInfo }) {
 		supplierName, suppAgencyId, supplierAddress, _ := getPeerInfo(trCtx.selectedSupplierPeer, trCtx.selectedSupplier.SupplierSymbol)
 		populateSupplierInfo(message, supplierName, suppAgencyId, supplierAddress)
 	}
-	// Copy before replacing supplier-specific IDs so the stored request and other
-	// rota candidates cannot inherit this selection's item ID.
-	message.Request.SupplierInfo = append([]iso18626.SupplierInfo(nil), message.Request.SupplierInfo...)
-	for i := range message.Request.SupplierInfo {
-		message.Request.SupplierInfo[i].BibliographicRecordId = nil
-		message.Request.SupplierInfo[i].CallNumber = ""
-	}
-	if trCtx.selectedSupplier.ItemID.Valid && trCtx.selectedSupplier.ItemID.String != "" {
+	supplier := trCtx.selectedSupplier
+	firstSupplierInfo := func() *iso18626.SupplierInfo {
 		if len(message.Request.SupplierInfo) == 0 {
 			message.Request.SupplierInfo = []iso18626.SupplierInfo{{}}
 		}
-		message.Request.SupplierInfo[0].CallNumber = trCtx.selectedSupplier.CallNumber.String
-		message.Request.SupplierInfo[0].BibliographicRecordId = &iso18626.BibliographicRecordId{
+		return &message.Request.SupplierInfo[0]
+	}
+	if supplier.CallNumber.String != "" {
+		firstSupplierInfo().CallNumber = supplier.CallNumber.String
+	}
+	if holdings := common.FormatSummaryHoldings(supplier.Location.String, supplier.ShelvingLocation.String); holdings != "" {
+		firstSupplierInfo().SummaryHoldings = holdings
+	}
+	if supplier.ItemID.Valid && supplier.ItemID.String != "" {
+		firstSupplierInfo().BibliographicRecordId = &iso18626.BibliographicRecordId{
 			BibliographicRecordIdentifierCode: iso18626.TypeSchemeValuePair{Text: "Local"},
-			BibliographicRecordIdentifier:     trCtx.selectedSupplier.ItemID.String,
+			BibliographicRecordIdentifier:     supplier.ItemID.String,
 		}
 	}
 	return message, ill_db.RequestAction
+}
+
+func warnUnsentLocations(ctx common.ExtendedContext, supplier *ill_db.LocatedSupplier) {
+	for _, holding := range []struct{ field, value string }{
+		{"location", supplier.Location.String},
+		{"shelvingLocation", supplier.ShelvingLocation.String},
+	} {
+		if strings.TrimSpace(holding.value) != "" && common.FormatSummaryHoldings(holding.value, "") == "" {
+			ctx.Logger().Warn("leaving holdings value out of the request because it contains the summaryHoldings separator",
+				"field", holding.field, "value", holding.value, "supplierSymbol", supplier.SupplierSymbol)
+		}
+	}
 }
 
 func createRequestingAgencyMessage(trCtx transactionContext) (*iso18626.ISO18626Message, iso18626.TypeAction, error) {

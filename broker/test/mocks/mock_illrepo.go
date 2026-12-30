@@ -366,6 +366,13 @@ func (r *MockIllRepositoryError) GetCachedPeerByDirectoryEntryID(ctx common.Exte
 	return ill_db.Peer{}, "", errors.New("DB error")
 }
 
+func (r *MockIllRepositorySuccess) CacheDirectoryEntry(ctx common.ExtendedContext, entry adapter.DirectoryEntry) (ill_db.Peer, error) {
+	return ill_db.Peer{}, nil
+}
+func (r *MockIllRepositoryError) CacheDirectoryEntry(ctx common.ExtendedContext, entry adapter.DirectoryEntry) (ill_db.Peer, error) {
+	return ill_db.Peer{}, errors.New("DB error")
+}
+
 func (r *MockIllRepositorySuccess) SaveRotaAudit(ctx common.ExtendedContext, id string, name, user string, data map[string]any) error {
 	return nil
 }
