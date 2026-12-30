@@ -19,9 +19,6 @@ type Level struct {
 	// Configs maps a container name to its stored JSON object. A missing
 	// container means the entry stores no value for it.
 	Configs map[string]json.RawMessage
-	// Redact resolves this entry's protected values as Mask, so that
-	// redaction never changes which entry supplies a merge unit.
-	Redact bool
 }
 
 // Resolve merges the annotated containers of chain[0] with the values its
@@ -137,9 +134,6 @@ func (c *Container) resolveItem(chain []Level, levels []map[string]json.RawMessa
 			value, ok := children[member]
 			if !ok {
 				continue
-			}
-			if c.Child(member).Protected && chain[i].Redact && !isNull(value) {
-				value = maskedValue
 			}
 			merged[member] = value
 		}

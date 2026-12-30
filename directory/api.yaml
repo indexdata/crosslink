@@ -2578,6 +2578,11 @@ components:
           type: string
         options:
           type: object
+          x-oapi-codegen-extra-tags:
+            protected: "true"
+          description: >-
+            ZOOM connection options, which can include credentials. They are
+            left out for a caller who may not see them.
           additionalProperties:
             type: string
       additionalProperties: false
