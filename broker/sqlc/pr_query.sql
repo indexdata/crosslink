@@ -50,10 +50,10 @@ LIMIT $1;
 -- TEMPLATE: 'requester_symbol' (value) and 'requester_name' (label) are placeholder
 -- column names. This query is not meant to be called directly; use
 -- GetPatronRequestsFacetsCql in prcql.go, which substitutes both columns with the
--- validated facet field's symbol/name columns at runtime.
+-- validated facet field's value/label columns at runtime. Rows with no value get no bucket.
 SELECT requester_symbol AS value, requester_name AS label, COUNT(*) AS count
 FROM patron_request_search_view
-WHERE ill_request IS NOT NULL
+WHERE ill_request IS NOT NULL AND requester_symbol IS NOT NULL
 GROUP BY 1, 2
 ORDER BY count DESC, value ASC
 LIMIT $1 OFFSET $2;

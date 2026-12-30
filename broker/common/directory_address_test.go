@@ -100,3 +100,74 @@ func TestDirectoryShippingAddressIgnoresTypesWithoutISO18626Field(t *testing.T) 
 	}}}}
 	require.Equal(t, iso18626.PhysicalAddress{Line1: "Main Street"}, DirectoryShippingAddress(entry))
 }
+
+func TestDirectoryPickAddressText(t *testing.T) {
+	shipping := dirapi.Address{Type: "Shipping", AddressComponents: &[]dirapi.AddressComponent{
+		{Type: "Thoroughfare", Value: "1 Dock Road"},
+		{Type: "Locality", Value: "Portsmouth"},
+		{Type: "CountryCode", Value: "gb"},
+	}}
+	def := dirapi.Address{Type: "Default", AddressComponents: &[]dirapi.AddressComponent{
+		{Type: "Thoroughfare", Value: "2 High Street"},
+		{Type: "PostalCode", Value: "OX1 1AA"},
+	}}
+	emptyDefault := dirapi.Address{Type: "Default", AddressComponents: &[]dirapi.AddressComponent{}}
+	billing := dirapi.Address{Type: "Billing", AddressComponents: &[]dirapi.AddressComponent{{Type: "Thoroughfare", Value: "3 Bill Lane"}}}
+	for _, tc := range []struct {
+		name      string
+		addresses *[]dirapi.Address
+		want      string
+	}{
+		{name: "no addresses"},
+		{name: "shipping before default", addresses: &[]dirapi.Address{def, shipping}, want: "1 Dock Road, Portsmouth, GB"},
+		{name: "default without shipping", addresses: &[]dirapi.Address{billing, def}, want: "2 High Street, OX1 1AA"},
+		{name: "shipping with empty components", addresses: &[]dirapi.Address{
+			{Type: "Shipping", AddressComponents: &[]dirapi.AddressComponent{}}, def,
+		}, want: "2 High Street, OX1 1AA"},
+		{name: "shipping with nil components", addresses: &[]dirapi.Address{{Type: "Shipping"}, def}, want: "2 High Street, OX1 1AA"},
+		{name: "shipping with only unmapped components", addresses: &[]dirapi.Address{
+			{Type: "Shipping", AddressComponents: &[]dirapi.AddressComponent{{Type: "Department", Value: "ILL Office"}}}, def,
+		}, want: "2 High Street, OX1 1AA"},
+		{name: "later default after an empty one", addresses: &[]dirapi.Address{emptyDefault, def}, want: "2 High Street, OX1 1AA"},
+		{name: "billing only", addresses: &[]dirapi.Address{billing}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, DirectoryPickAddressText(dirapi.Entry{Addresses: tc.addresses}))
+		})
+	}
+}
+
+func TestFormatPhysicalAddress_Full(t *testing.T) {
+	a := &iso18626.PhysicalAddress{
+		Line1:      "1 Main St",
+		Line2:      "Floor 2",
+		Locality:   "Springfield",
+		PostalCode: "12345",
+		Region:     &iso18626.TypeSchemeValuePair{Text: "IL"},
+		Country:    &iso18626.TypeSchemeValuePair{Text: "US"},
+	}
+	require.Equal(t, "1 Main St, Floor 2, Springfield, 12345, IL, US", FormatPhysicalAddress(a))
+}
+
+func TestFormatPhysicalAddress_Partial(t *testing.T) {
+	// Only Line1 and Locality — Region/Country nil, Line2/PostalCode empty
+	a := &iso18626.PhysicalAddress{
+		Line1:    "42 Book Rd",
+		Locality: "Shelbyville",
+	}
+	require.Equal(t, "42 Book Rd, Shelbyville", FormatPhysicalAddress(a))
+}
+
+func TestFormatPhysicalAddress_EmptyRegionText(t *testing.T) {
+	// Region present but empty Text — should be skipped
+	a := &iso18626.PhysicalAddress{
+		Line1:   "1 St",
+		Region:  &iso18626.TypeSchemeValuePair{Text: ""},
+		Country: &iso18626.TypeSchemeValuePair{Text: ""},
+	}
+	require.Equal(t, "1 St", FormatPhysicalAddress(a))
+}
+
+func TestFormatPhysicalAddress_Empty(t *testing.T) {
+	require.Empty(t, FormatPhysicalAddress(&iso18626.PhysicalAddress{}))
+}

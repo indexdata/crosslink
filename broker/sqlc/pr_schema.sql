@@ -102,6 +102,14 @@ CREATE INDEX idx_item_call_number_pr_id
     ON item (lower(call_number) text_pattern_ops, pr_id)
     WHERE call_number IS NOT NULL;
 
+CREATE INDEX idx_item_location_pr_id
+    ON item (lower(location) text_pattern_ops, pr_id)
+    WHERE location IS NOT NULL;
+
+CREATE INDEX idx_item_shelving_location_pr_id
+    ON item (lower(shelving_location) text_pattern_ops, pr_id)
+    WHERE shelving_location IS NOT NULL;
+
 CREATE TABLE notification
 (
     id              VARCHAR PRIMARY KEY,
@@ -188,7 +196,9 @@ SELECT
     immutable_to_timestamp(pr.ill_request -> 'serviceInfo' ->> 'needBeforeDate') AS needed_at,
     unread.unread_notifications_count AS unread_notifications_count,
     req_peer.name AS requester_name,
-    sup_peer.name AS supplier_name
+    sup_peer.name AS supplier_name,
+    pick_peer.name AS supplier_pick_location_name,
+    pick_peer.custom_data -> 'addresses' AS supplier_pick_location_addresses
 FROM patron_request pr
 LEFT JOIN LATERAL (
     SELECT COUNT(*) AS unread_notifications_count
@@ -198,7 +208,8 @@ LEFT JOIN LATERAL (
 LEFT JOIN symbol req_sym ON req_sym.symbol_value = pr.requester_symbol
 LEFT JOIN peer req_peer ON req_peer.id = req_sym.peer_id
 LEFT JOIN symbol sup_sym ON sup_sym.symbol_value = pr.supplier_symbol
-LEFT JOIN peer sup_peer ON sup_peer.id = sup_sym.peer_id;
+LEFT JOIN peer sup_peer ON sup_peer.id = sup_sym.peer_id
+LEFT JOIN peer pick_peer ON pick_peer.custom_data ->> 'id' = pr.supplier_pick_location_id::text;
 
 CREATE INDEX idx_pr_transaction_archive_link ON patron_request (requester_symbol, requester_req_id, side);
 
