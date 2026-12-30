@@ -697,12 +697,18 @@ Before running the action, the broker checks that the current state, service
 type, and request type still match the entry snapshot. It uses the Directory
 settings resolved at entry.
 
+The supplier acknowledges an incoming cancellation before automatically accepting
+it. For a local requester, acceptance waits until the cancel action has committed
+its state and completed. For a remote requester, acceptance waits for the broker
+to send the ISO 18626 acknowledgement.
+
 Failure restores attention and allows staff recovery. The broker retries a
-failed completion write using the original action result. Both inline and
-batch conditional tasks have a lease. When the lease expires, the broker retires
-the task without replaying it and restores attention if the request is still in
-the recorded state. A completed action clears that recovery record with its
-request update.
+failed completion write using the original action result. A conditional task has
+a lease and records its recovery snapshot at creation. When the lease expires,
+the broker retires the task without replaying it, including tasks that have yet
+to start. It restores attention if the request still matches the recorded state,
+service type, and request type. A completed action clears that recovery record
+with its request update.
 
 For CROSSLINK-374, the new-request notification applies to `New`, including
 omitted request types and staff rerequests. Both manual and automatic acceptance

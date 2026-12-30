@@ -65,6 +65,7 @@ The `PR Condition rejection` folder creates a Loan with two suppliers and detect
 which supplier is selected first. It adds a condition, rejects it on the borrowing
 side, and accepts cancellation on the lending side. It verifies that the requester
 continues with the other supplier and that a distinct lending request exists there.
+The handoff check polls until the requester reaches `WILL_SUPPLY` with that supplier.
 It then repeats condition rejection and cancellation with that second supplier,
 verifying that the exhausted rota leaves the requester terminal `UNFILLED`.
 Both rounds check requester `CANCEL_PENDING`, supplier `CANCEL_REQUESTED`, and

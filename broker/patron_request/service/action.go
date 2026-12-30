@@ -707,16 +707,23 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 	if err != nil {
 		return err
 	}
-	autoActions := actionMapping.GetAutoActionsForState(pr)
-	if len(autoActions) == 0 {
-		return nil
-	}
+	return a.runStateEntryActions(ctx, pr, actionMapping, actionMapping.GetAutoActionsForState(pr), parentEventID, user)
+}
 
-	currentState := pr.State
+type cancellationDeliveryKey struct{}
+
+// WithCancellationDelivery identifies the forwarded Cancel whose acknowledgement
+// must precede automatic supplier acceptance.
+func WithCancellationDelivery(ctx common.ExtendedContext, delivery events.CancellationDelivery) common.ExtendedContext {
+	args := ctx.LoggerArgs()
+	return common.CreateExtCtxWithArgs(context.WithValue(ctx, cancellationDeliveryKey{}, delivery), &args)
+}
+
+func (a *PatronRequestActionService) runStateEntryActions(ctx common.ExtendedContext, pr pr_db.PatronRequest, mapping *ActionMapping, actions []proapi.ModelAction, parentEventID *string, user string) error {
 	conditionalParentID := parentEventID
 	// Each action reloads the request before execution. Keep the same entry
 	// snapshot and settings for the entire chain.
-	for _, action := range autoActions {
+	for i, action := range actions {
 		actionName := pr_db.PatronRequestAction(action.Name)
 		actionParentID := parentEventID
 		if action.AutoWhen != nil {
@@ -732,37 +739,80 @@ func (a *PatronRequestActionService) RunAutoActionsOnStateEntry(ctx common.Exten
 			}
 			actionParentID = conditionalParentID
 		}
-		completedEvent, err := a.runStateEntryAction(ctx, pr, actionMapping, action, actionParentID, user)
-		if err != nil {
-			return &autoActionFailure{action: actionName, msg: err.Error()}
-		}
-		actionResult := completedEvent.ResultData.ActionResult
-		if actionResult != nil && actionResult.ChildActionError != nil {
-			return &autoActionFailure{action: actionName, msg: *actionResult.ChildActionError}
-		}
-		if completedEvent.EventStatus != events.EventStatusSuccess {
-			// The finalizer records tolerance only after persistence succeeds.
-			// Outcome bindings, including self-transitions, do not affect it.
-			if actionResult == nil || !actionResult.ContinuationAllowed ||
-				(completedEvent.EventStatus != events.EventStatusError && completedEvent.EventStatus != events.EventStatusProblem) {
-				return &autoActionFailure{
-					action: actionName,
-					msg:    fmt.Sprintf("auto action %s failed with status %s%s", actionName, completedEvent.EventStatus, autoActionErrorSuffix(completedEvent)),
-				}
+		if delivery, ok := ctx.Value(cancellationDeliveryKey{}).(events.CancellationDelivery); ok &&
+			pr.Side == SideLending && actionName == LenderActionAcceptCancel && action.AutoWhen != nil {
+			err := a.eventBus.DeferConditionalCancellation(ctx, pr.ID, actionParentID, conditionalActionData(pr, action), delivery,
+				a.conditionalActionHandler(pr, mapping, actionName),
+				func(ctx common.ExtendedContext, completed events.Event, err error) {
+					if proceed, _ := a.continueAfterStateEntryAction(ctx, pr, actionName, completed, err); proceed {
+						_ = a.runStateEntryActions(ctx, pr, mapping, actions[i+1:], parentEventID, user)
+					}
+				})
+			if err != nil {
+				err = errors.Join(err, a.restoreConditionalActionAttention(ctx, pr, actionName))
+				ctx.Logger().Error("failed to schedule automatic cancellation", "error", err)
 			}
-		}
-
-		updatedPr, err := a.prRepo.GetPatronRequestById(ctx, pr.ID)
-		if err != nil {
-			return &autoActionFailure{action: actionName, msg: err.Error()}
-		}
-		stateChanged := updatedPr.State != currentState
-		if stateChanged {
 			return nil
+		}
+		completed, err := a.runStateEntryAction(ctx, pr, mapping, action, actionParentID, user)
+		if proceed, err := a.continueAfterStateEntryAction(ctx, pr, actionName, completed, err); !proceed {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *PatronRequestActionService) continueAfterStateEntryAction(ctx common.ExtendedContext, pr pr_db.PatronRequest, action pr_db.PatronRequestAction, completed events.Event, err error) (bool, error) {
+	if err != nil {
+		return false, &autoActionFailure{action: action, msg: err.Error()}
+	}
+	actionResult := completed.ResultData.ActionResult
+	if actionResult != nil && actionResult.ChildActionError != nil {
+		return false, &autoActionFailure{action: action, msg: *actionResult.ChildActionError}
+	}
+	if completed.EventStatus != events.EventStatusSuccess {
+		// The finalizer records tolerance only after persistence succeeds.
+		// Outcome bindings, including self-transitions, do not affect it.
+		if actionResult == nil || !actionResult.ContinuationAllowed ||
+			(completed.EventStatus != events.EventStatusError && completed.EventStatus != events.EventStatusProblem) {
+			return false, &autoActionFailure{
+				action: action,
+				msg:    fmt.Sprintf("auto action %s failed with status %s%s", action, completed.EventStatus, autoActionErrorSuffix(completed)),
+			}
 		}
 	}
 
-	return nil
+	updatedPr, err := a.prRepo.GetPatronRequestById(ctx, pr.ID)
+	if err != nil {
+		return false, &autoActionFailure{action: action, msg: err.Error()}
+	}
+	return updatedPr.State == pr.State, nil
+}
+
+func conditionalActionData(pr pr_db.PatronRequest, action proapi.ModelAction) events.EventData {
+	actionName := pr_db.PatronRequestAction(action.Name)
+	return events.EventData{
+		CommonEventData:           events.CommonEventData{Action: &actionName, User: workflowSystemUser},
+		CustomData:                withStaticActionParams(nil, action.Params),
+		ConditionalAttentionState: &pr.State,
+		ConditionalAttentionTypes: &events.ConditionalAttentionTypes{
+			ServiceType: string(workflowServiceType(pr.IllRequest)),
+			RequestType: string(workflowRequestType(pr.IllRequest)),
+		},
+	}
+}
+
+func (a *PatronRequestActionService) conditionalActionHandler(pr pr_db.PatronRequest, mapping *ActionMapping, action pr_db.PatronRequestAction) func(common.ExtendedContext, events.Event) (events.EventStatus, *events.EventResult) {
+	return func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+		current, err := a.updateConditionalActionAttention(ctx, pr, action, event.ID, false)
+		if err != nil {
+			return logActionErrorAndReturnResult(ctx, "failed to prepare conditional action", err)
+		}
+		if !ownsConditionalAttention(ctx, event.ID) {
+			event.EventData.ConditionalAttentionState = nil
+		}
+		return a.executeAction(ctx, event, mapping, current, action)
+	}
 }
 
 // runStateEntryAction uses the state-entry mapping for conditional execution.
@@ -780,7 +830,6 @@ func (a *PatronRequestActionService) runStateEntryAction(ctx common.ExtendedCont
 				err = errors.Join(err, a.restoreConditionalActionAttention(ctx, pr, actionName))
 			}
 		}()
-		user = workflowSystemUser
 	}
 	data := events.EventData{
 		CommonEventData: events.CommonEventData{Action: &actionName, User: user},
@@ -794,16 +843,10 @@ func (a *PatronRequestActionService) runStateEntryAction(ctx common.ExtendedCont
 		autoEvent := events.Event{ID: eventID, PatronRequestID: getDbText(pr.ID), EventData: data}
 		return a.processInvokeActionTask(ctx, autoEvent)
 	}
-	return a.eventBus.ProcessConditionalActionTask(ctx, pr.ID, parentEventID, data, func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
-		current, err := a.updateConditionalActionAttention(ctx, pr, actionName, event.ID, false)
-		if err != nil {
-			return logActionErrorAndReturnResult(ctx, "failed to prepare conditional action", err)
-		}
-		if ownsConditionalAttention(ctx, event.ID) {
-			attentionManagedByTask = true
-			event.EventData.ConditionalAttentionState = &pr.State
-		}
-		return a.executeAction(ctx, event, mapping, current, actionName)
+	handler := a.conditionalActionHandler(pr, mapping, actionName)
+	return a.eventBus.ProcessConditionalActionTask(ctx, pr.ID, parentEventID, conditionalActionData(pr, action), func(ctx common.ExtendedContext, event events.Event) (events.EventStatus, *events.EventResult) {
+		attentionManagedByTask = ownsConditionalAttention(ctx, event.ID)
+		return handler(ctx, event)
 	})
 }
 

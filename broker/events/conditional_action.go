@@ -9,11 +9,19 @@ import (
 	"github.com/indexdata/crosslink/broker/common"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/broker/repo"
+	"github.com/indexdata/crosslink/iso18626"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const conditionalActionLeaseDuration = time.Minute
+
+// CancellationDelivery identifies the forwarded Cancel and its optional local origin.
+type CancellationDelivery struct {
+	IllTransactionID  string
+	SupplierTaskID    string
+	RequesterActionID string
+}
 
 // ProcessConditionalActionTask creates and runs a conditional action inline.
 // Batch children use their existing worker lease. Other invocations own a
@@ -24,16 +32,21 @@ func (p *PostgresEventBus) ProcessConditionalActionTask(ctx common.ExtendedConte
 	if err != nil {
 		return Event{}, err
 	}
+	event := Event{ID: id, EventName: EventNameInvokeAction, PatronRequestID: getPgText(&requestID), EventData: data}
+	return p.runConditionalActionTask(ctx, event, initial, h)
+}
+
+func (p *PostgresEventBus) runConditionalActionTask(ctx common.ExtendedContext, event Event, initial time.Time, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error) {
 	if repo.BatchWorker(ctx) == "" {
 		work, cancel := context.WithCancel(ctx)
 		args := ctx.LoggerArgs()
-		ctx = repo.WithConditionalActionTask(common.CreateExtCtxWithArgs(work, &args), id)
+		ctx = repo.WithConditionalActionTask(common.CreateExtCtxWithArgs(work, &args), event.ID)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			defer cancel()
 			keepWorkerLease(ctx, initial, conditionalActionLeaseDuration, func(renewCtx context.Context) (time.Time, error) {
-				return p.repo.RenewConditionalActionLease(common.CreateExtCtxWithArgs(renewCtx, &args), id)
+				return p.repo.RenewConditionalActionLease(common.CreateExtCtxWithArgs(renewCtx, &args), event.ID)
 			})
 		}()
 		defer func() {
@@ -41,9 +54,96 @@ func (p *PostgresEventBus) ProcessConditionalActionTask(ctx common.ExtendedConte
 			<-done
 		}()
 	}
-
-	event := Event{ID: id, EventName: EventNameInvokeAction, PatronRequestID: getPgText(&requestID), EventData: data}
 	return p.processExclusiveTask(ctx, event, SignalConsumers, h, true)
+}
+
+// DeferConditionalCancellation persists the task before returning to the ISO
+// forwarding handler. The lease owns recovery if the acknowledgement or owner is lost.
+func (p *PostgresEventBus) DeferConditionalCancellation(ctx common.ExtendedContext, requestID string, parentID *string, data EventData, delivery CancellationDelivery, h func(common.ExtendedContext, Event) (EventStatus, *EventResult), complete func(common.ExtendedContext, Event, error)) error {
+	select {
+	case p.deferredCancellations <- struct{}{}:
+	default:
+		return errors.New("too many pending automatic cancellations")
+	}
+	initial := time.Now().Add(conditionalActionLeaseDuration)
+	id, err := p.createTask(ctx, requestID, EventNameInvokeAction, data, EventDomainPatronRequest, parentID, SignalInline, true)
+	if err != nil {
+		<-p.deferredCancellations
+		return err
+	}
+	event := Event{ID: id, EventName: EventNameInvokeAction, PatronRequestID: getPgText(&requestID), EventData: data}
+	args := ctx.LoggerArgs()
+	work := common.CreateExtCtxWithArgs(p.ctx, &args)
+	go func() {
+		defer func() { <-p.deferredCancellations }()
+		completed, err := p.runConditionalActionTask(work, event, initial, func(ctx common.ExtendedContext, event Event) (EventStatus, *EventResult) {
+			if err := p.waitForCancellationAcknowledgement(ctx, delivery); err != nil {
+				return NewErrorResult("automatic cancellation could not start", err.Error())
+			}
+			return h(ctx, event)
+		})
+		complete(work, completed, err)
+	}()
+	return nil
+}
+
+func (p *PostgresEventBus) waitForCancellationAcknowledgement(ctx common.ExtendedContext, delivery CancellationDelivery) error {
+	wait, cancel := context.WithTimeout(ctx, conditionalActionLeaseDuration)
+	defer cancel()
+	args := ctx.LoggerArgs()
+	ctx = common.CreateExtCtxWithArgs(wait, &args)
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		ready, err := p.cancellationAcknowledged(ctx, delivery)
+		if err != nil || ready {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for cancellation acknowledgement: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (p *PostgresEventBus) cancellationAcknowledged(ctx common.ExtendedContext, delivery CancellationDelivery) (bool, error) {
+	// A local borrower applies its state transition after reading the ISO
+	// confirmation. The originating action commits that transition before
+	// completing its event, at which point the borrower can receive Cancelled.
+	if delivery.RequesterActionID != "" {
+		action, err := p.repo.GetEvent(ctx, delivery.RequesterActionID)
+		if err != nil {
+			return false, fmt.Errorf("read originating cancel action: %w", err)
+		}
+		switch action.EventStatus {
+		case EventStatusNew, EventStatusProcessing:
+			return false, nil
+		case EventStatusSuccess:
+			return true, nil
+		default:
+			return false, errors.New("originating cancel action did not succeed")
+		}
+	}
+	confirmation, err := p.repo.GetRequesterConfirmationForSupplierTask(ctx, GetRequesterConfirmationForSupplierTaskParams{
+		IllTransactionID: delivery.IllTransactionID, SupplierTaskID: delivery.SupplierTaskID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read requester cancellation confirmation: %w", err)
+	}
+	switch confirmation.EventStatus {
+	case EventStatusNew, EventStatusProcessing:
+		return false, nil
+	case EventStatusSuccess:
+		if message := confirmation.ResultData.IncomingMessage; message != nil && message.RequestingAgencyMessageConfirmation != nil &&
+			message.RequestingAgencyMessageConfirmation.ConfirmationHeader.MessageStatus == iso18626.TypeMessageStatusOK {
+			return true, nil
+		}
+	}
+	return false, errors.New("requester cancellation confirmation did not succeed")
 }
 
 func (r *PgEventRepo) CreateConditionalActionLease(ctx common.ExtendedContext, id string) error {

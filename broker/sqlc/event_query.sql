@@ -32,6 +32,15 @@ LIMIT 1;
 SELECT (COALESCE(result_data, '{}'::jsonb) = sqlc.arg(expected)::jsonb)::boolean AS matches
 FROM event WHERE id = sqlc.arg(id);
 
+-- name: GetRequesterConfirmationForSupplierTask :one
+SELECT sqlc.embed(event)
+FROM event
+WHERE ill_transaction_id = sqlc.arg(ill_transaction_id)::varchar
+  AND parent_id = sqlc.arg(supplier_task_id)::varchar
+  AND event_name = 'confirm-requester-msg'
+ORDER BY timestamp DESC, id DESC
+LIMIT 1;
+
 -- name: GetOlderIncompleteEvent :one
 WITH RECURSIVE ancestors AS (
     SELECT parent_id

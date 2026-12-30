@@ -65,6 +65,49 @@ type immediateNoticeBus struct {
 	publish func(string) error
 }
 
+type cancellationConfirmationWriter struct {
+	*httptest.ResponseRecorder
+	flushing   chan struct{}
+	flushReady chan struct{}
+}
+
+func (w cancellationConfirmationWriter) Flush() {
+	close(w.flushing)
+	<-w.flushReady
+	w.ResponseRecorder.Flush()
+}
+
+func TestRequesterCancellationConfirmationCompletesAfterHTTPFlush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+		handler := &Iso18626Handler{}
+		w := cancellationConfirmationWriter{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+		msg := iso18626.NewISO18626Message()
+		msg.RequestingAgencyMessage = &iso18626.RequestingAgencyMessage{Action: iso18626.TypeActionCancel}
+		acknowledged := make(chan error, 1)
+		bus := immediateNoticeBus{publish: func(id string) error {
+			go func() {
+				_, err := handler.confirmSupplierResponse(ctx, "transaction", id, msg, events.EventResult{
+					CustomData: map[string]any{common.DO_NOT_SEND: true},
+				})
+				acknowledged <- err
+			}()
+			return nil
+		}}
+		httpDone := make(chan error, 1)
+		go func() {
+			httpDone <- waitForMessageConfirmation(ctx, bus, "transaction", events.EventNameRequesterMsgReceived, events.EventData{}, w)
+		}()
+		<-w.flushing
+		synctest.Wait()
+		assert.Empty(t, acknowledged, "the confirmation task must remain pending until the HTTP response is sent")
+		close(w.flushReady)
+		require.NoError(t, <-httpDone)
+		require.NoError(t, <-acknowledged)
+		assert.True(t, w.Flushed)
+	})
+}
+
 func (b immediateNoticeBus) CreateNoticeWithID(eventID, _ string, _ events.EventName, _ events.EventData, _ events.EventStatus, _ events.EventDomain, _ events.SignalTarget) (string, error) {
 	return eventID, b.publish(eventID)
 }

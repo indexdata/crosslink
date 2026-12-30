@@ -104,7 +104,7 @@ SELECT (expires_at > clock_timestamp())::boolean AS current FROM locked;
 -- The caller holds the worker row lock through the request write and commit.
 UPDATE event
 SET event_data = CASE WHEN sqlc.narg(recovery_state)::varchar IS NULL
-    THEN event.event_data - 'conditionalAttentionState'
+    THEN event.event_data - 'conditionalAttentionState' - 'conditionalAttentionTypes'
     ELSE jsonb_set(event.event_data, '{conditionalAttentionState}', to_jsonb(sqlc.narg(recovery_state)::varchar))
 END
 WHERE event.id = sqlc.arg(task_id)
@@ -130,21 +130,22 @@ WITH owned AS (
 ), marked AS (
     SELECT event.id, event.patron_request_id, event.timestamp,
            event.event_data->>'conditionalAttentionState' AS source_state,
-           event.event_data->>'action' AS action
+           event.event_data->>'action' AS action,
+           event.event_data->'conditionalAttentionTypes' AS request_types
     FROM owned
     JOIN event ON event.id = owned.event_id
     WHERE event.event_name = 'invoke-action'
-      AND event.event_status = 'PROCESSING'
+      AND event.event_status IN ('NEW', 'PROCESSING')
       AND event.event_data ? 'conditionalAttentionState'
     FOR UPDATE OF event
 ), cleared AS (
-    UPDATE event SET event_data = event.event_data - 'conditionalAttentionState'
+    UPDATE event SET event_data = event.event_data - 'conditionalAttentionState' - 'conditionalAttentionTypes'
     FROM marked WHERE event.id = marked.id
     RETURNING marked.*
 ), recovery AS (
-    SELECT DISTINCT ON (patron_request_id, source_state) patron_request_id, source_state, action
+    SELECT DISTINCT ON (patron_request_id, source_state, request_types) patron_request_id, source_state, action, request_types
     FROM cleared
-    ORDER BY patron_request_id, source_state, timestamp DESC, id DESC
+    ORDER BY patron_request_id, source_state, request_types, timestamp DESC, id DESC
 )
 UPDATE patron_request AS request
 SET needs_attention = TRUE,
@@ -155,6 +156,10 @@ SET needs_attention = TRUE,
 FROM recovery
 WHERE request.id = recovery.patron_request_id
   AND request.state = recovery.source_state
+  AND (recovery.request_types IS NULL OR (
+      recovery.request_types->>'serviceType' = COALESCE(request.ill_request #>> '{serviceInfo,serviceType}', 'Loan')
+      AND recovery.request_types->>'requestType' = COALESCE(request.ill_request #>> '{serviceInfo,requestType}', 'New')
+  ))
   AND NOT request.terminal_state
   AND NOT request.needs_attention;
 

@@ -98,41 +98,47 @@ func (c *workflowPeerCacheStub) GetCachedPeersBySymbols(_ common.ExtendedContext
 	return []ill_db.Peer{c.peer}, "", nil
 }
 
-func TestWorkflowMappingKeepsSettingsPerRequest(t *testing.T) {
-	model, err := LoadStateModelByName(defaultStateModelName)
-	require.NoError(t, err)
-	for i := range model.States {
-		state := &model.States[i]
-		switch {
-		case state.Side == proapi.REQUESTER && state.Name == string(BorrowerStateRetryPending):
-			(*state.Actions)[0].AutoWhen = &proapi.AppliesTo{IllConfig: &proapi.WorkflowIllConfigCondition{AutoAcceptRetry: ptr(true)}}
-		case state.Side == proapi.REQUESTER && state.Name == string(BorrowerStateValidated):
-			(*state.Actions)[0].AppliesTo = &proapi.AppliesTo{RequestTypes: []proapi.StateModelRequestType{proapi.StateModelRequestNew}}
-		}
-	}
-	require.NoError(t, ValidateStateModel(model))
-	mappings := ActionMappingService{SMService: &StateModelService{stateMap: map[string]*proapi.StateModel{defaultStateModelName: model}}}
+func TestEmbeddedWorkflowConditions(t *testing.T) {
+	mappings := NewActionMappingService(nil, nil)
 	mappings.lookupSettings = func(_ common.ExtendedContext, request pr_db.PatronRequest) (workflowSettings, error) {
-		if request.RequesterSymbol.String == "ISIL:unavailable" {
+		symbol := request.RequesterSymbol.String
+		if request.Side == SideLending {
+			symbol = request.SupplierSymbol.String
+		}
+		if symbol == "ISIL:unavailable" {
 			return workflowSettings{}, errors.New("Directory unavailable")
 		}
-		return workflowSettings{AutoAcceptRetry: request.RequesterSymbol.String == "ISIL:on"}, nil
+		return workflowSettings{
+			AutoAcceptRetry:        symbol == "ISIL:retry" || symbol == "ISIL:both",
+			AutoAcceptCancellation: symbol == "ISIL:cancel" || symbol == "ISIL:both",
+		}, nil
 	}
-	for _, institution := range []string{"on", "off", "missing", "unavailable", "on"} {
-		request := pr_db.PatronRequest{Side: SideBorrowing, State: BorrowerStateRetryPending, RequesterSymbol: getDbText("ISIL:" + institution)}
-		mapping, err := mappings.ForRequest(appCtx, request)
-		require.NoError(t, err)
-		auto := mapping.GetAutoActionsForState(request)
-		if institution == "on" {
-			require.Len(t, auto, 1)
-			assert.Equal(t, string(BorrowerActionAcceptRetry), auto[0].Name)
-		} else {
-			assert.Empty(t, auto)
+	for _, tc := range []struct {
+		side   pr_db.PatronRequestSide
+		state  pr_db.PatronRequestState
+		action pr_db.PatronRequestAction
+		flag   string
+	}{
+		{SideBorrowing, BorrowerStateRetryPending, BorrowerActionAcceptRetry, "retry"},
+		{SideLending, LenderStateCancelRequested, LenderActionAcceptCancel, "cancel"},
+	} {
+		for _, institution := range []string{"retry", "off", "cancel", "unavailable", "both", ""} {
+			symbol := getDbText("ISIL:" + institution)
+			request := pr_db.PatronRequest{Side: tc.side, State: tc.state, RequesterSymbol: symbol, SupplierSymbol: symbol}
+			mapping, err := mappings.ForRequest(appCtx, request)
+			require.NoError(t, err)
+			auto := mapping.GetAutoActionsForState(request)
+			if institution == tc.flag || institution == "both" {
+				require.Len(t, auto, 1)
+				assert.Equal(t, string(tc.action), auto[0].Name)
+			} else {
+				assert.Empty(t, auto)
+			}
+			assert.True(t, mapping.IsActionAvailable(request, tc.action), institution)
 		}
-		assert.True(t, mapping.IsActionAvailable(request, BorrowerActionAcceptRetry), institution)
 	}
 
-	for _, requestType := range []*iso18626.TypeRequestType{nil, ptr(iso18626.TypeRequestTypeNew), ptr(iso18626.TypeRequestTypeRetry)} {
+	for _, requestType := range []*iso18626.TypeRequestType{nil, ptr(iso18626.TypeRequestTypeNew), ptr(iso18626.TypeRequestTypeRetry), ptr(iso18626.TypeRequestTypeReminder)} {
 		request := pr_db.PatronRequest{Side: SideBorrowing, State: BorrowerStateValidated, IllRequest: iso18626.Request{
 			ServiceInfo: &iso18626.ServiceInfo{ServiceType: iso18626.TypeServiceTypeLoan, RequestType: requestType},
 		}}

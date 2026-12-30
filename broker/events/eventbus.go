@@ -44,18 +44,21 @@ type EventBus interface {
 	ProcessExclusiveTask(ctx common.ExtendedContext, event Event, target SignalTarget, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
 	// ProcessConditionalActionTask runs a state-entry action inline with durable recovery and no replay.
 	ProcessConditionalActionTask(ctx common.ExtendedContext, requestID string, parentID *string, data EventData, h func(common.ExtendedContext, Event) (EventStatus, *EventResult)) (Event, error)
+	// DeferConditionalCancellation runs a leased state-entry action after cancellation acknowledgement.
+	DeferConditionalCancellation(ctx common.ExtendedContext, requestID string, parentID *string, data EventData, delivery CancellationDelivery, h func(common.ExtendedContext, Event) (EventStatus, *EventResult), complete func(common.ExtendedContext, Event, error)) error
 	FindAncestor(descendant *Event, eventName EventName) *Event
 	GetLatestRequestEventByAction(ctx common.ExtendedContext, illTransId string, action string) (Event, error)
 }
 
 type PostgresEventBus struct {
-	repo             EventRepo
-	ctx              common.ExtendedContext
-	ConnectionString string
-	handlersMu       *sync.RWMutex
-	handlers         map[Signal]map[HandlerRole]map[EventName][]func(ctx common.ExtendedContext, event Event)
-	batch            *batchWorkers
-	randGen          *rand.Rand // local random generator to avoid same seed for all instance, only needed in Go < 1.20
+	repo                  EventRepo
+	ctx                   common.ExtendedContext
+	ConnectionString      string
+	handlersMu            *sync.RWMutex
+	handlers              map[Signal]map[HandlerRole]map[EventName][]func(ctx common.ExtendedContext, event Event)
+	batch                 *batchWorkers
+	deferredCancellations chan struct{}
+	randGen               *rand.Rand // local random generator to avoid same seed for all instance, only needed in Go < 1.20
 }
 
 // WithContext binds calls on the returned bus to ctx. Its listener and consumer
@@ -71,10 +74,11 @@ func WithContext(bus EventBus, ctx common.ExtendedContext) EventBus {
 
 func NewPostgresEventBus(repo EventRepo, connString string) *PostgresEventBus {
 	return &PostgresEventBus{
-		repo:             repo,
-		ConnectionString: connString,
-		handlersMu:       &sync.RWMutex{},
-		handlers:         make(map[Signal]map[HandlerRole]map[EventName][]func(common.ExtendedContext, Event)),
+		repo:                  repo,
+		ConnectionString:      connString,
+		handlersMu:            &sync.RWMutex{},
+		handlers:              make(map[Signal]map[HandlerRole]map[EventName][]func(common.ExtendedContext, Event)),
+		deferredCancellations: make(chan struct{}, 64),
 		// #nosec G404 - math/rand is sufficient for connection jitter
 		randGen: rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
@@ -448,6 +452,7 @@ func (p *PostgresEventBus) completeTask(ctx common.ExtendedContext, eventId stri
 				return err
 			}
 			event.EventData.ConditionalAttentionState = nil
+			event.EventData.ConditionalAttentionTypes = nil
 		}
 		event, err = eventRepo.SaveEvent(ctx, SaveEventParams(event))
 		if err != nil {

@@ -156,7 +156,11 @@ func (w *WorkflowManager) RequesterMessageReceived(ctx common.ExtendedContext, e
 		}
 		common.Must(ctx, func() (string, error) {
 			return w.eventBus.CreateTask(event.IllTransactionID.String, events.EventNameMessageSupplier,
-				events.EventData{CommonEventData: events.CommonEventData{IncomingMessage: event.EventData.IncomingMessage}, CustomData: map[string]any{common.DO_NOT_SEND: !w.shouldForwardMessage(ctx, event)}}, events.EventDomainIllTransaction, &event.ID, events.SignalConsumers)
+				events.EventData{
+					CommonEventData:   events.CommonEventData{IncomingMessage: event.EventData.IncomingMessage},
+					CustomData:        map[string]any{common.DO_NOT_SEND: !w.shouldForwardMessage(ctx, event)},
+					RequesterActionID: event.EventData.RequesterActionID,
+				}, events.EventDomainIllTransaction, &event.ID, events.SignalConsumers)
 		}, "")
 	}
 }

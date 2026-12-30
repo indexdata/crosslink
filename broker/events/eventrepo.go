@@ -16,6 +16,7 @@ type EventRepo interface {
 	UpdateEventLifecycle(ctx common.ExtendedContext, params UpdateEventLifecycleParams) (Event, error)
 	GetEvent(ctx common.ExtendedContext, id string) (Event, error)
 	GetEventForUpdate(ctx common.ExtendedContext, id string) (Event, error)
+	GetRequesterConfirmationForSupplierTask(ctx common.ExtendedContext, args GetRequesterConfirmationForSupplierTaskParams) (Event, error)
 	MatchesEventResult(ctx common.ExtendedContext, id string, result EventResult) (bool, error)
 	GetOlderIncompleteEvent(ctx common.ExtendedContext, event Event) (Event, error)
 	// CreateConditionalActionLease persists ownership in the task creation transaction.
@@ -65,6 +66,11 @@ func (r *PgEventRepo) GetEvent(ctx common.ExtendedContext, id string) (Event, er
 
 func (r *PgEventRepo) GetEventForUpdate(ctx common.ExtendedContext, id string) (Event, error) {
 	row, err := r.queries.GetEventForUpdate(ctx, r.GetConnOrTx(), id)
+	return row.Event, err
+}
+
+func (r *PgEventRepo) GetRequesterConfirmationForSupplierTask(ctx common.ExtendedContext, args GetRequesterConfirmationForSupplierTaskParams) (Event, error) {
+	row, err := r.queries.GetRequesterConfirmationForSupplierTask(ctx, r.GetConnOrTx(), args)
 	return row.Event, err
 }
 

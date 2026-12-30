@@ -100,10 +100,20 @@ const (
 type EventData struct {
 	CommonEventData
 	CustomData map[string]any `json:"customData,omitempty"`
+	// RequesterActionID links an outgoing requester cancellation to the action that sent it.
+	RequesterActionID string `json:"requesterActionId,omitempty"`
 	// ConditionalAction identifies an inline task fenced by its own lease.
 	ConditionalAction bool `json:"conditionalAction,omitempty"`
-	// ConditionalAttentionState is set while this task owns attention recovery.
+	// ConditionalAttentionState is held from task creation through request finalization.
 	ConditionalAttentionState *pr_db.PatronRequestState `json:"conditionalAttentionState,omitempty"`
+	// ConditionalAttentionTypes protects the recovery marker against edits to the request.
+	ConditionalAttentionTypes *ConditionalAttentionTypes `json:"conditionalAttentionTypes,omitempty"`
+}
+
+// ConditionalAttentionTypes records the effective service and request types at state entry.
+type ConditionalAttentionTypes struct {
+	ServiceType string `json:"serviceType"`
+	RequestType string `json:"requestType"`
 }
 
 type CommonEventData struct {

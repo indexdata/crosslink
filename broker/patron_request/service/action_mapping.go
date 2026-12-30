@@ -47,7 +47,7 @@ func (r *ActionMappingService) ResolveForRequest(ctx common.ExtendedContext, pr 
 	if err != nil {
 		return "", nil, err
 	}
-	if !mapping.usesIllConfig || r.lookupSettings == nil {
+	if r.lookupSettings == nil || !mapping.needsIllConfig(pr) {
 		return modelKey, mapping, nil
 	}
 	settings, err := r.lookupSettings(ctx, pr)
@@ -212,7 +212,6 @@ func NewActionMappingForServiceType(stateModel *proapi.StateModel, serviceType p
 				}
 				entry := PatronRequestAction{actionName: pr_db.PatronRequestAction(action.Name)}
 				r.noteIllConfig(action.AppliesTo)
-				r.noteIllConfig(action.AutoWhen)
 				currentStateConfig.actions[entry.actionName] = action
 				if action.Trigger != nil && strings.EqualFold(string(*action.Trigger), string(proapi.Auto)) {
 					entry.auto = true
@@ -270,6 +269,19 @@ func appliesToServiceType(appliesTo *proapi.AppliesTo, serviceType proapi.StateM
 
 func (r *ActionMapping) noteIllConfig(condition *proapi.AppliesTo) {
 	r.usesIllConfig = r.usesIllConfig || (condition != nil && condition.IllConfig != nil)
+}
+
+func (r *ActionMapping) needsIllConfig(pr pr_db.PatronRequest) bool {
+	if r.usesIllConfig {
+		return true
+	}
+	config, _ := r.getStateConfig(pr)
+	for _, action := range config.actions {
+		if action.AutoWhen != nil && action.AutoWhen.IllConfig != nil && r.context.matchesRequest(action.AutoWhen) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *ActionMapping) GetActionsForPatronRequest(pr pr_db.PatronRequest) []pr_db.PatronRequestAction {

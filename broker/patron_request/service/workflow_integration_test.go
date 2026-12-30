@@ -395,24 +395,10 @@ func TestConditionalInlineAttentionRecoveryAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Greater(t, time.Until(renewed), time.Duration(0))
 
-	// A crash can also leave a task between creation and handler start.
-	unstartedID := uuid.NewString()
-	require.NoError(t, eventRepo.WithTxFunc(ctx, func(tx events.EventRepo) error {
-		_, err := tx.SaveEvent(ctx, events.SaveEventParams{
-			ID: unstartedID, ParentID: task.ParentID, PatronRequestID: task.PatronRequestID,
-			Timestamp: pgtype.Timestamp{Time: time.Now(), Valid: true},
-			EventType: events.EventTypeTask, EventName: events.EventNameInvokeAction, EventStatus: events.EventStatusNew,
-			EventData: events.EventData{CommonEventData: task.EventData.CommonEventData, ConditionalAction: true},
-		})
-		if err != nil {
-			return err
-		}
-		return tx.CreateConditionalActionLease(ctx, unstartedID)
-	}))
 	stopFirst()
-	tag, err := pool.Exec(ctx, "UPDATE conditional_action_lease SET expires_at = clock_timestamp() WHERE event_id IN ($1, $2)", task.ID, unstartedID)
+	tag, err := pool.Exec(ctx, "UPDATE conditional_action_lease SET expires_at = clock_timestamp() WHERE event_id = $1", task.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 2, tag.RowsAffected())
+	require.EqualValues(t, 1, tag.RowsAffected())
 	_, err = eventRepo.RenewConditionalActionLease(ctx, task.ID)
 	require.ErrorIs(t, err, pgx.ErrNoRows)
 
@@ -423,11 +409,7 @@ func TestConditionalInlineAttentionRecoveryAfterRestart(t *testing.T) {
 	require.NoError(t, second.Start(ctx))
 	require.Eventually(t, func() bool {
 		abandoned, err := eventRepo.GetEvent(ctx, task.ID)
-		if err != nil || abandoned.EventStatus != events.EventStatusError {
-			return false
-		}
-		unstarted, err := eventRepo.GetEvent(ctx, unstartedID)
-		return err == nil && unstarted.EventStatus == events.EventStatusError
+		return err == nil && abandoned.EventStatus == events.EventStatusError
 	}, 5*time.Second, 10*time.Millisecond)
 	after, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
 	require.NoError(t, err)
@@ -459,6 +441,72 @@ func TestConditionalInlineAttentionRecoveryAfterRestart(t *testing.T) {
 	completed, err := staffActions.ProcessInvokeActionTask(ctx, events.Event{ID: manualID})
 	require.NoError(t, err)
 	assert.Equal(t, events.EventStatusSuccess, completed.EventStatus, "%+v", completed.ResultData.EventError)
+}
+
+func TestUnstartedConditionalTaskRestoresAttention(t *testing.T) {
+	pool, connection := startWorkflowTestDatabase(t)
+	ctx := common.CreateExtCtxWithArgs(t.Context(), nil)
+	requestRepo := pr_db.CreatePrRepo(pool, false)
+	eventRepo := new(events.PgEventRepo)
+	eventRepo.Pool = pool
+	pr, err := requestRepo.CreatePatronRequest(ctx, pr_db.CreatePatronRequestParams{
+		ID: uuid.NewString(), State: LenderStateCancelRequested, Side: SideLending,
+		CreatedAt: pgtype.Timestamp{Time: time.Now(), Valid: true}, StateModel: defaultStateModelName,
+		SupplierSymbol: getDbText("ISIL:SUP1"), RequesterSymbol: getDbText("ISIL:REQ1"),
+		RequesterReqID: getDbText(uuid.NewString()), Language: pr_db.LANGUAGE, Items: []pr_db.PrItem{},
+	})
+	require.NoError(t, err)
+	require.False(t, pr.NeedsAttention)
+	first := events.NewPostgresEventBus(interruptedConditionalTaskStart{eventRepo}, connection)
+	firstCtx, stopFirst := context.WithCancel(ctx)
+	defer stopFirst()
+	require.NoError(t, first.Start(common.CreateExtCtxWithArgs(firstCtx, nil)))
+	actions := CreatePatronRequestActionService(requestRepo, nil, first, new(MockIso18626Handler), nil, nil, nil, nil)
+	actions.actionMappingService.lookupSettings = func(common.ExtendedContext, pr_db.PatronRequest) (workflowSettings, error) {
+		return workflowSettings{AutoAcceptCancellation: true}, nil
+	}
+	require.ErrorContains(t, actions.RunAutoActionsOnStateEntry(ctx, pr, nil, "requester"), repo.ErrConditionalActionLeaseLost.Error())
+	task := getConditionalTestTask(t, ctx, eventRepo, pr.ID)
+	require.Equal(t, events.EventStatusNew, task.EventStatus)
+	require.Equal(t, &pr.State, task.EventData.ConditionalAttentionState)
+	require.NotNil(t, task.EventData.ConditionalAttentionTypes)
+
+	stopFirst()
+	tag, err := pool.Exec(ctx, "UPDATE conditional_action_lease SET expires_at = clock_timestamp() WHERE event_id = $1", task.ID)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, tag.RowsAffected())
+	second := events.NewPostgresEventBus(eventRepo, connection)
+	second.HandleEventCreated(events.EventNameInvokeAction, events.HandlerRoleConsumer, func(common.ExtendedContext, events.Event) {
+		t.Error("recovery replayed an abandoned conditional task")
+	})
+	require.NoError(t, second.Start(ctx))
+	require.Eventually(t, func() bool {
+		task, err := eventRepo.GetEvent(ctx, task.ID)
+		return err == nil && task.EventStatus == events.EventStatusError
+	}, 5*time.Second, 10*time.Millisecond)
+	after, err := requestRepo.GetPatronRequestById(ctx, pr.ID)
+	require.NoError(t, err)
+	assert.True(t, after.NeedsAttention)
+	assert.Equal(t, pr.State, after.State)
+	assert.Equal(t, string(LenderActionAcceptCancel), after.LastAction.String)
+	assert.Equal(t, string(events.EventStatusError), after.LastActionResult.String)
+	abandoned, err := eventRepo.GetEvent(ctx, task.ID)
+	require.NoError(t, err)
+	assert.Nil(t, abandoned.EventData.ConditionalAttentionState)
+	assert.Nil(t, abandoned.EventData.ConditionalAttentionTypes)
+}
+
+// Simulate losing the lease between committing task creation and beginning execution.
+type interruptedConditionalTaskStart struct{ events.EventRepo }
+
+func (r interruptedConditionalTaskStart) WithTxFunc(ctx common.ExtendedContext, fn func(events.EventRepo) error) error {
+	return r.EventRepo.WithTxFunc(ctx, func(tx events.EventRepo) error {
+		return fn(interruptedConditionalTaskStart{tx})
+	})
+}
+
+func (r interruptedConditionalTaskStart) LockConditionalActionLease(common.ExtendedContext, string) (bool, error) {
+	return false, nil
 }
 
 func TestConditionalStateEntryRejectsChangedRequestTypes(t *testing.T) {

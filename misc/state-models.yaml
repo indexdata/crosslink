@@ -3,7 +3,7 @@ stateModels:
     type: StateModel
     name: CrossLink State Model
     desc: "Requester/Supplier workflow for returnable loans and non-returnable copies over ISO18626."
-    version: 3.13.0
+    version: 3.14.0
     pullslipPdfTemplateLabel: pullslip-pdf
     selector:
       serviceType: [Copy, Loan, CopyOrLoan]
@@ -69,6 +69,8 @@ stateModels:
             continueOn: [PROBLEM, ERROR]
             desc: Send email notification after patron validation completes or is skipped
             trigger: auto
+            appliesTo:
+              requestTypes: [New]
             params:
               sendTo:
                 - patron
@@ -412,6 +414,9 @@ stateModels:
         actions:
           - name: accept-retry
             desc: Requester accepts supplier retry request
+            autoWhen:
+              illConfig:
+                autoAcceptRetry: true
             transitions:
               success: RETRY_ACCEPTED
           - name: reject-retry
@@ -1154,6 +1159,9 @@ stateModels:
         actions:
           - name: accept-cancel
             desc: Confirm cancellation
+            autoWhen:
+              illConfig:
+                autoAcceptCancellation: true
             transitions:
               success: CANCELLED
           - name: reject-cancel
