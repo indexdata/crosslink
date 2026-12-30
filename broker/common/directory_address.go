@@ -17,45 +17,95 @@ import (
 // legacy plugin name "generic" or a placeholder such as "nil", is not a country and is ignored.
 // Component types without an ISO18626 field are ignored.
 func DirectoryShippingAddress(entry dirapi.Entry) iso18626.PhysicalAddress {
-	address := iso18626.PhysicalAddress{}
 	if entry.Addresses != nil {
 		for _, addr := range *entry.Addresses {
-			if addr.Type != dirapi.AddressTypeShipping || addr.AddressComponents == nil {
+			if addr.Type == dirapi.AddressTypeShipping && addr.AddressComponents != nil {
+				return directoryPhysicalAddress(*addr.AddressComponents)
+			}
+		}
+	}
+	return iso18626.PhysicalAddress{}
+}
+
+// DirectoryPickAddressText returns the first non-empty Shipping address on one line,
+// falling back to the first non-empty Default address. It skips addresses that
+// format to an empty string and returns "" if none remain.
+func DirectoryPickAddressText(entry dirapi.Entry) string {
+	if entry.Addresses == nil {
+		return ""
+	}
+	for _, addrType := range []dirapi.AddressType{dirapi.AddressTypeShipping, dirapi.AddressTypeDefault} {
+		for _, addr := range *entry.Addresses {
+			if addr.Type != addrType || addr.AddressComponents == nil {
 				continue
 			}
-			var countryCode, countryName string
-			for _, comp := range *addr.AddressComponents {
-				switch comp.Type {
-				case dirapi.AddressComponentTypeThoroughfare:
-					address.Line1 = comp.Value
-				case dirapi.AddressComponentTypeLocality:
-					address.Locality = comp.Value
-				case dirapi.AddressComponentTypeAdministrativeArea:
-					address.Region = &iso18626.TypeSchemeValuePair{
-						Text: comp.Value,
-					}
-				case dirapi.AddressComponentTypePostalCode:
-					address.PostalCode = comp.Value
-				case dirapi.AddressComponentTypeCountryCode:
-					if code, ok := isoCountryCode(comp.Value); ok {
-						countryCode = code
-					}
-				case dirapi.AddressComponentTypeCountry:
-					countryName = strings.TrimSpace(comp.Value)
-				}
+			address := directoryPhysicalAddress(*addr.AddressComponents)
+			if text := FormatPhysicalAddress(&address); text != "" {
+				return text
 			}
-			for _, country := range []string{countryCode, countryName} {
-				if country != "" {
-					address.Country = &iso18626.TypeSchemeValuePair{
-						Text: country,
-					}
-					break
-				}
+		}
+	}
+	return ""
+}
+
+// directoryPhysicalAddress applies the component mapping documented in DirectoryShippingAddress.
+func directoryPhysicalAddress(components []dirapi.AddressComponent) iso18626.PhysicalAddress {
+	address := iso18626.PhysicalAddress{}
+	var countryCode, countryName string
+	for _, comp := range components {
+		switch comp.Type {
+		case dirapi.AddressComponentTypeThoroughfare:
+			address.Line1 = comp.Value
+		case dirapi.AddressComponentTypeLocality:
+			address.Locality = comp.Value
+		case dirapi.AddressComponentTypeAdministrativeArea:
+			address.Region = &iso18626.TypeSchemeValuePair{
+				Text: comp.Value,
 			}
-			return address
+		case dirapi.AddressComponentTypePostalCode:
+			address.PostalCode = comp.Value
+		case dirapi.AddressComponentTypeCountryCode:
+			if code, ok := isoCountryCode(comp.Value); ok {
+				countryCode = code
+			}
+		case dirapi.AddressComponentTypeCountry:
+			countryName = strings.TrimSpace(comp.Value)
+		}
+	}
+	for _, country := range []string{countryCode, countryName} {
+		if country != "" {
+			address.Country = &iso18626.TypeSchemeValuePair{
+				Text: country,
+			}
+			break
 		}
 	}
 	return address
+}
+
+// FormatPhysicalAddress joins the address's non-empty fields with ", ", in the order line 1, line 2,
+// locality, postal code, region and country.
+func FormatPhysicalAddress(a *iso18626.PhysicalAddress) string {
+	parts := []string{}
+	if a.Line1 != "" {
+		parts = append(parts, a.Line1)
+	}
+	if a.Line2 != "" {
+		parts = append(parts, a.Line2)
+	}
+	if a.Locality != "" {
+		parts = append(parts, a.Locality)
+	}
+	if a.PostalCode != "" {
+		parts = append(parts, a.PostalCode)
+	}
+	if a.Region != nil && a.Region.Text != "" {
+		parts = append(parts, a.Region.Text)
+	}
+	if a.Country != nil && a.Country.Text != "" {
+		parts = append(parts, a.Country.Text)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // isoCountryCode returns the upper-cased ISO 3166-1 country code in value, which may be padded. It

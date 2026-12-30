@@ -1525,6 +1525,229 @@ func TestServerChoice(t *testing.T) {
 	assert.Equal(t, int64(0), foundPrs.About.Count)
 }
 
+func TestItemLocationCQL(t *testing.T) {
+	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
+	tag := uuid.NewString()
+	supSymbol := "ISIL:SUP-" + tag
+	type itemLoc struct{ location, shelving, callNumber string }
+	create := func(items ...itemLoc) string {
+		prId := uuid.NewString()
+		_, err := prRepo.CreatePatronRequest(appCtx, pr_db.CreatePatronRequestParams{
+			ID:             prId,
+			CreatedAt:      pgtype.Timestamp{Time: time.Now(), Valid: true},
+			Side:           prservice.SideLending,
+			SupplierSymbol: pgtype.Text{String: supSymbol, Valid: true},
+			State:          prservice.LenderStateValidated,
+			Language:       "english",
+			IllRequest:     iso18626.Request{},
+			Items:          []pr_db.PrItem{},
+		})
+		require.NoError(t, err)
+		for _, it := range items {
+			_, err = prRepo.SaveItem(appCtx, pr_db.SaveItemParams{
+				ID:               uuid.NewString(),
+				PrID:             prId,
+				Barcode:          uuid.NewString(),
+				Location:         pgtype.Text{String: it.location, Valid: it.location != ""},
+				ShelvingLocation: pgtype.Text{String: it.shelving, Valid: it.shelving != ""},
+				CallNumber:       pgtype.Text{String: it.callNumber, Valid: it.callNumber != ""},
+				CreatedAt:        pgtype.Timestamp{Time: time.Now(), Valid: true},
+			})
+			require.NoError(t, err)
+		}
+		return prId
+	}
+	pick := func(code string) string { return code + "-" + tag }
+	// For every sort key, b falls between a's two values. Using the maximum would reverse their order.
+	a := create(itemLoc{pick("Zulu"), pick("Stack-Z"), "Z-9"}, itemLoc{pick("alpha"), pick("Stack-A"), "A-1"})
+	b := create(itemLoc{pick("Gamma"), pick("Stack-M"), "M-5"})
+	none := create()
+
+	list := func(cql string) []string {
+		var found proapi.PatronRequests
+		respBytes := httpRequest(t, "GET", basePath+"?symbol="+url.QueryEscape(supSymbol)+"&side=lending&cql="+url.QueryEscape(cql), nil, 200)
+		require.NoError(t, json.Unmarshal(respBytes, &found))
+		ids := []string{}
+		for _, pr := range found.Items {
+			ids = append(ids, pr.Id)
+		}
+		return ids
+	}
+
+	// Without wildcards, the entire code must match, ignoring case.
+	assert.Equal(t, []string{b}, list("pick_location_code="+strings.ToLower(pick("GAMMA"))))
+	assert.ElementsMatch(t, []string{a}, list("pick_location_code="+pick("ZULU")))
+	assert.Empty(t, list("pick_location_code=Gam-"+tag))
+	assert.ElementsMatch(t, []string{a, b}, list("pick_location_code=*-"+tag))
+	assert.Equal(t, []string{a}, list("pick_location_code=alp*"))
+	assert.Equal(t, []string{b}, list("shelving_location="+strings.ToUpper(pick("stack-m"))))
+	assert.Equal(t, []string{a}, list("shelving_location=stack-a*"))
+
+	// Descending order reverses the sort but still uses each request's minimum value.
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby pick_location_code"))
+	assert.Equal(t, []string{none, b, a}, list("cql.allRecords=1 sortby pick_location_code/sort.descending"))
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby shelving_location"))
+	assert.Equal(t, []string{a, b, none}, list("cql.allRecords=1 sortby call_number"))
+	assert.Equal(t, []string{none, b, a}, list("cql.allRecords=1 sortby call_number/sort.descending"))
+}
+
+func TestPickLocationList(t *testing.T) {
+	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
+	tag := uuid.NewString()
+	supSymbol := "ISIL:SUP-" + tag
+	component := func(typ dirapi.AddressComponentType, value string) dirapi.AddressComponent {
+		return dirapi.AddressComponent{Type: typ, Value: value}
+	}
+	defaultAddress := dirapi.Address{Type: dirapi.AddressTypeDefault, AddressComponents: &[]dirapi.AddressComponent{
+		component(dirapi.AddressComponentTypeThoroughfare, "2 High Street"),
+		component(dirapi.AddressComponentTypeLocality, "Oxford"),
+	}}
+	cache := func(name string, addresses ...dirapi.Address) uuid.UUID {
+		id := uuid.New()
+		_, err := illRepo.CacheDirectoryEntry(appCtx, adapter.DirectoryEntry{
+			Name:       name,
+			CustomData: dirapi.Entry{Id: &id, Name: name, Addresses: &addresses},
+		})
+		require.NoError(t, err)
+		return id
+	}
+	northName := "North " + tag
+	sameName := "Same " + tag
+	north := cache(northName,
+		dirapi.Address{Type: dirapi.AddressTypeShipping, AddressComponents: &[]dirapi.AddressComponent{
+			component(dirapi.AddressComponentTypeThoroughfare, "1 Dock Road"),
+			component(dirapi.AddressComponentTypeLocality, "Portsmouth"),
+		}},
+		defaultAddress)
+	emptyShipping := cache(sameName, dirapi.Address{Type: dirapi.AddressTypeShipping, AddressComponents: &[]dirapi.AddressComponent{}}, defaultAddress)
+	defaultOnly := cache(sameName, defaultAddress)
+	noPeer := uuid.New()
+
+	create := func(pickLocation *uuid.UUID) string {
+		prId := uuid.NewString()
+		params := pr_db.CreatePatronRequestParams{
+			ID:             prId,
+			CreatedAt:      pgtype.Timestamp{Time: time.Now(), Valid: true},
+			Side:           prservice.SideLending,
+			SupplierSymbol: pgtype.Text{String: supSymbol, Valid: true},
+			State:          prservice.LenderStateValidated,
+			Language:       "english",
+			IllRequest:     iso18626.Request{},
+			Items:          []pr_db.PrItem{},
+		}
+		if pickLocation != nil {
+			params.SupplierPickLocationID = pgtype.UUID{Bytes: *pickLocation, Valid: true}
+		}
+		_, err := prRepo.CreatePatronRequest(appCtx, params)
+		require.NoError(t, err)
+		return prId
+	}
+	northA := create(&north)
+	northB := create(&north)
+	viaDefault := create(&emptyShipping)
+	viaDefaultOnly := create(&defaultOnly)
+	orphan := create(&noPeer)
+	unmapped := create(nil)
+
+	list := func(cql string, facets string) proapi.PatronRequests {
+		var found proapi.PatronRequests
+		query := "?symbol=" + url.QueryEscape(supSymbol) + "&side=lending&cql=" + url.QueryEscape(cql)
+		if facets != "" {
+			query += "&facets=" + facets
+		}
+		require.NoError(t, json.Unmarshal(httpRequest(t, "GET", basePath+query, nil, 200), &found))
+		return found
+	}
+	ids := func(prs proapi.PatronRequests) []string {
+		result := []string{}
+		for _, pr := range prs.Items {
+			result = append(result, pr.Id)
+		}
+		return result
+	}
+	byId := map[string]proapi.PatronRequest{}
+	for _, pr := range list("cql.allRecords=1", "").Items {
+		byId[pr.Id] = pr
+	}
+	require.Len(t, byId, 6)
+
+	// Use the Default address when Shipping is empty or missing.
+	shipping := "1 Dock Road, Portsmouth"
+	fallback := "2 High Street, Oxford"
+	for _, tc := range []struct {
+		id, name, address string
+	}{
+		{northA, northName, shipping},
+		{viaDefault, sameName, fallback},
+		{viaDefaultOnly, sameName, fallback},
+	} {
+		assert.Equal(t, &tc.name, byId[tc.id].PickLocationName, tc.id)
+		assert.Equal(t, &tc.address, byId[tc.id].PickLocationAddress, tc.id)
+	}
+	var single proapi.PatronRequest
+	require.NoError(t, json.Unmarshal(httpRequest(t, "GET", basePath+"/"+northA+"?symbol="+url.QueryEscape(supSymbol), nil, 200), &single))
+	assert.Equal(t, &northName, single.PickLocationName)
+	assert.Equal(t, &shipping, single.PickLocationAddress)
+
+	// The pick location ID survives a cache miss. Only the name and address depend on the cache.
+	assert.Nil(t, byId[unmapped].SupplierPickLocationId)
+	assert.Nil(t, byId[unmapped].PickLocationName)
+	assert.Nil(t, byId[unmapped].PickLocationAddress)
+	assert.Equal(t, &noPeer, byId[orphan].SupplierPickLocationId)
+	assert.Nil(t, byId[orphan].PickLocationName)
+	assert.Nil(t, byId[orphan].PickLocationAddress)
+
+	assert.ElementsMatch(t, []string{northA, northB}, ids(list("pick_location_id="+north.String(), "")))
+	assert.Equal(t, []string{orphan}, ids(list("pick_location_id="+noPeer.String(), "")))
+	assert.ElementsMatch(t, []string{northA, northB}, ids(list("pick_location_name="+strings.ToLower(northName[:8])+"*", "")))
+	assert.ElementsMatch(t, []string{viaDefault, viaDefaultOnly}, ids(list("pick_location_name=\""+sameName+"\"", "")))
+
+	// An empty search term tests for the presence of an ID, even if the cache has no entry.
+	assert.ElementsMatch(t, []string{northA, northB, viaDefault, viaDefaultOnly, orphan}, ids(list(`pick_location_id=""`, "")))
+	assert.Equal(t, []string{unmapped}, ids(list(`cql.allRecords=1 not pick_location_id=""`, "")))
+
+	names := func(prs proapi.PatronRequests) []string {
+		result := []string{}
+		for _, pr := range prs.Items {
+			name := ""
+			if pr.PickLocationName != nil {
+				name = *pr.PickLocationName
+			}
+			result = append(result, name)
+		}
+		return result
+	}
+	assert.Equal(t, []string{northName, northName, sameName, sameName, "", ""},
+		names(list("cql.allRecords=1 sortby pick_location_name", "")))
+	assert.Equal(t, []string{"", "", sameName, sameName, northName, northName},
+		names(list("cql.allRecords=1 sortby pick_location_name/sort.descending", "")))
+
+	// Group by ID so locations with the same name stay separate. Omit requests without an ID.
+	found := list("cql.allRecords=1", "pick_location_id")
+	require.NotNil(t, found.About.Facets)
+	require.Len(t, *found.About.Facets, 1)
+	facet := (*found.About.Facets)[0]
+	assert.Equal(t, "pick_location_id", facet.Name)
+	buckets := map[string]proapi.FacetResultValue{}
+	for _, value := range facet.Values {
+		buckets[value.Value] = value
+	}
+	require.Len(t, buckets, 4)
+	for _, tc := range []struct {
+		id    uuid.UUID
+		label *string
+		count int64
+	}{
+		{north, &northName, 2},
+		{emptyShipping, &sameName, 1},
+		{defaultOnly, &sameName, 1},
+		{noPeer, nil, 1},
+	} {
+		assert.Equal(t, tc.label, buckets[tc.id.String()].Label, tc.id)
+		assert.Equal(t, tc.count, buckets[tc.id.String()].Count, tc.id)
+	}
+}
+
 func TestRequesterSupplierNameCQL(t *testing.T) {
 	appCtx := common.CreateExtCtxWithArgs(context.Background(), nil)
 	reqSymbol := "ISIL:REQ-" + uuid.NewString()

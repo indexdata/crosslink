@@ -79,11 +79,15 @@ components:
     Facets:
       name: facets
       in: query
-      description: Comma separated list of facet names to include in the response.
-        Supported values are "requester_symbol" and "supplier_symbol"; each facet
-        value carries the symbol as "value" and, when available, the peer name as
-        "label". Unsupported facet names result in a 400 response.
-        For example "requester_symbol,supplier_symbol"
+      description: |
+        Comma-separated list of facets to return, for example `requester_symbol,pick_location_id`.
+        Unsupported facet names return HTTP 400.
+
+        - `requester_symbol` and `supplier_symbol` group requests by symbol.
+          Each group has the symbol as its `value` and the peer name as its `label`, if known.
+        - `pick_location_id` groups requests by assigned pick location.
+          Each group has the Directory UUID as its `value` and the location name as its `label`, if known.
+          This facet excludes requests without a pick location.
       style: form
       explode: false
       schema:
@@ -93,6 +97,7 @@ components:
           enum:
             - requester_symbol
             - supplier_symbol
+            - pick_location_id
   schemas:
     ConflictPolicy:
       type: string
@@ -961,6 +966,19 @@ components:
           description: >-
             Directory UUID of the institution or branch where staff retrieve the item.
             Present only on lending requests with an assigned pick location.
+        pickLocationName:
+          type: string
+          readOnly: true
+          description: >-
+            Cached Directory name of the assigned pick location. Omitted if the request
+            has no pick location or the broker has no cached entry for it.
+        pickLocationAddress:
+          type: string
+          readOnly: true
+          description: >-
+            The pick location's address on one line. The broker uses the first non-empty
+            Shipping address in the cached Directory entry, falling back to the first
+            non-empty Default address. Omitted if neither address is available.
         requesterSymbol:
           type: string
           description: Requester symbol
@@ -1560,10 +1578,10 @@ components:
           description: Item call number
         location:
           type: string
-          description: Item location
+          description: The item's ILS location code. Search for this code with `pick_location_code`.
         shelvingLocation:
           type: string
-          description: Item shelving location
+          description: The item's shelving location within the library.
         itemId:
           type: string
           description: Item item id
@@ -2575,14 +2593,46 @@ paths:
     get:
       summary: Retrieve patron requests
       description: |
-        Use this endpoint to retrieve patron requests.
-        Query parameter cql can be used to filter the results.
-        With cql you can use these fields id, state, side, requester_name, requester_symbol,
-        supplier_name, supplier_symbol, needs_attention, has_notification, has_cost,
-        has_unread_notification, service_type, service_level, created_at, needed_at, requester_req_id,
-        title, author, patron, terminal_state, updated_at, isbn, issn, given_name, surname, has_internal_note,
-        item_id, barcode, call_number, cql.serverChoice.
-        Item fields item_id, barcode, and call_number support case-insensitive exact and wildcard matching.
+        Use the `cql` parameter to filter and sort patron requests.
+
+        **Search fields**
+
+        - **Request:** `id`, `requester_req_id`, `state`, `side`, `terminal_state`, `service_type`, `service_level`
+        - **Dates:** `created_at`, `needed_at`, `updated_at`, `due_at`
+        - **Libraries:** `requester_name`, `requester_symbol`, `supplier_name`, `supplier_symbol`
+        - **Flags:** `needs_attention`, `has_notification`, `has_unread_notification`, `has_cost`, `has_internal_note`
+        - **Bibliographic details:** `title`, `author`, `isbn`, `issn`, `supplier_unique_record_id`
+        - **Patron:** `patron`, `given_name`, `surname`
+        - **Items:** `item_id`, `barcode`, `call_number`, `pick_location_code`, `shelving_location`
+        - **Assigned pick location:** `pick_location_id`, `pick_location_name`
+        - **Exact matches:** `requester_req_id_exact`, `requester_symbol_exact`, `supplier_symbol_exact`,
+          `title_exact`, `patron_exact`
+        - **General search:** `cql.serverChoice`, `cql.allRecords`
+
+        **Matching items and pick locations**
+
+        An item search returns a request if at least one item matches. Searches ignore case
+        and match the entire field unless you use a wildcard. For example, `pick_location_code=MAIN*`
+        finds requests with an item whose `location` code starts with `MAIN`.
+
+        A request can have an assigned pick location before it has any items. Use `pick_location_id`
+        to match its Directory UUID exactly or `pick_location_name` to match its cached name.
+        Names are case-insensitive and support a trailing `*` for prefix searches.
+
+        - `pick_location_name=North*` finds requests assigned to locations whose names start with North.
+        - `pick_location_id=""` finds requests with an assigned pick location.
+        - `cql.allRecords=1 not pick_location_id=""` finds requests without one.
+
+        **Sorting**
+
+        Use `sortby` with `pick_location_id` or `pick_location_name` to sort by the assigned location.
+        For `call_number`, `pick_location_code` and `shelving_location`, the broker sorts each request
+        by the smallest value across all its items, ignoring case. Requests with no value sort last
+        in ascending order and first in descending order.
+
+        For consistent pagination, include `id` as the final sort key to break ties.
+        For example, `cql.allRecords=1 sortby pick_location_code id` sorts all requests by item
+        location code, then by request ID.
       tags:
         - patron-requests-api
       parameters:
