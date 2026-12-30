@@ -46,9 +46,9 @@ type MockPrRepo struct {
 	pr_db.PrRepo
 }
 
-func (m *MockPrRepo) ListPatronRequests(ctx common.ExtendedContext, params pr_db.ListPatronRequestsParams, pgcql pgcql.Query) ([]pr_db.PatronRequest, int64, error) {
+func (m *MockPrRepo) ListPatronRequestsSearchView(ctx common.ExtendedContext, params pr_db.ListPatronRequestsParams, pgcql pgcql.Query) ([]pr_db.PatronRequestSearchView, int64, error) {
 	args := m.Called(pgcql)
-	return args.Get(0).([]pr_db.PatronRequest), args.Get(1).(int64), args.Error(2)
+	return args.Get(0).([]pr_db.PatronRequestSearchView), args.Get(1).(int64), args.Error(2)
 }
 
 func (m *MockPrRepo) GetNotificationsByPrId(ctx common.ExtendedContext, params pr_db.GetNotificationsByPrIdParams) ([]pr_db.Notification, int64, error) {
@@ -224,8 +224,8 @@ func postBody(illId string) string {
 	return string(b)
 }
 
-func patronRequest(id, requesterSym string) pr_db.PatronRequest {
-	return pr_db.PatronRequest{
+func patronRequest(id, requesterSym string) pr_db.PatronRequestSearchView {
+	return pr_db.PatronRequestSearchView{
 		ID:              id,
 		RequesterSymbol: pgtype.Text{String: requesterSym, Valid: true},
 		RequesterReqID:  pgtype.Text{String: "REQ-" + id, Valid: true},
@@ -236,7 +236,7 @@ func TestPostPullslips_OK(t *testing.T) {
 	pr := patronRequest("pr-1", sym)
 	prRepo := new(MockPrRepo)
 
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{pr}, int64(1), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{pr}, int64(1), nil)
 
 	prRepo.On("GetNotificationsByPrId", "pr-1", "", string(pr_db.NotificationKindCondition), true).Return([]pr_db.Notification{{Kind: pr_db.NotificationKindNote, Note: pgtype.Text{String: "Be careful with item"}}}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", string(pr_db.NotificationKindCondition), "", false).Return([]pr_db.Notification{{Kind: pr_db.NotificationKindCondition, Code: pgtype.Text{String: "Library use only"}}}, int64(1), nil)
@@ -279,7 +279,7 @@ func TestPostPullslips_InvalidJSON(t *testing.T) {
 
 func TestPostPullslips_PrNotFound(t *testing.T) {
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{}, int64(1), pgx.ErrNoRows)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{}, int64(1), pgx.ErrNoRows)
 
 	h := newHandler(nil, prRepo)
 	req := newRequest(http.MethodPost, postBody("pr-missing"))
@@ -292,7 +292,7 @@ func TestPostPullslips_PrNotFound(t *testing.T) {
 
 func TestPostPullslips_PrRepoError(t *testing.T) {
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{}, int64(1), errors.New("db err"))
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{}, int64(1), errors.New("db err"))
 
 	h := newHandler(nil, prRepo)
 	req := newRequest(http.MethodPost, postBody("pr-err"))
@@ -307,7 +307,7 @@ func TestPostPullslips_SaveError(t *testing.T) {
 	pr := patronRequest("pr-1", sym)
 
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{pr}, int64(1), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{pr}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", "", string(pr_db.NotificationKindCondition), true).Return([]pr_db.Notification{{Kind: pr_db.NotificationKindNote, Note: pgtype.Text{String: "Be careful with item"}}}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", string(pr_db.NotificationKindCondition), "", false).Return([]pr_db.Notification{{Kind: pr_db.NotificationKindCondition, Code: pgtype.Text{String: "Library use only"}}}, int64(1), nil)
 
@@ -353,7 +353,7 @@ func cqlBody(cql string) string {
 func TestPostPullslips_CqlBased_OK(t *testing.T) {
 	pr := patronRequest("pr-cql", sym)
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{pr}, int64(1), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{pr}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-cql", "", string(pr_db.NotificationKindCondition), true).Return([]pr_db.Notification{}, int64(0), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-cql", string(pr_db.NotificationKindCondition), "", false).Return([]pr_db.Notification{}, int64(0), nil)
 
@@ -373,7 +373,7 @@ func TestPostPullslips_CqlBased_OK(t *testing.T) {
 
 func TestPostPullslips_EmptyPrList(t *testing.T) {
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{}, int64(0), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{}, int64(0), nil)
 
 	h := newHandler(nil, prRepo)
 	req := newRequest(http.MethodPost, postBody("pr-none"))
@@ -392,7 +392,7 @@ func TestPostPullslipsIdRegenerate_OK(t *testing.T) {
 
 	pr := patronRequest("pr-1", sym)
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{pr}, int64(1), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{pr}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", "", string(pr_db.NotificationKindCondition), true).Return([]pr_db.Notification{}, int64(0), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", string(pr_db.NotificationKindCondition), "", false).Return([]pr_db.Notification{}, int64(0), nil)
 
@@ -433,9 +433,9 @@ func TestPostPullslipsIdRegenerate_PrRepoError(t *testing.T) {
 	psRepo.On("GetPullSlipByIdAndOwner", "ps-err", sym).Return(slip, nil)
 
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", mock.MatchedBy(func(q pgcql.Query) bool {
+	prRepo.On("ListPatronRequestsSearchView", mock.MatchedBy(func(q pgcql.Query) bool {
 		return strings.Contains(q.GetWhereClause(), "state")
-	})).Return([]pr_db.PatronRequest{}, int64(0), errors.New("db err"))
+	})).Return([]pr_db.PatronRequestSearchView{}, int64(0), errors.New("db err"))
 
 	h := newHandler(psRepo, prRepo)
 	req := newRequest(http.MethodPost, "")
@@ -453,7 +453,7 @@ func TestPostPullslipsIdRegenerate_SaveError(t *testing.T) {
 
 	pr := patronRequest("pr-1", sym)
 	prRepo := new(MockPrRepo)
-	prRepo.On("ListPatronRequests", withOwnerRestriction()).Return([]pr_db.PatronRequest{pr}, int64(1), nil)
+	prRepo.On("ListPatronRequestsSearchView", withOwnerRestriction()).Return([]pr_db.PatronRequestSearchView{pr}, int64(1), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", "", string(pr_db.NotificationKindCondition), true).Return([]pr_db.Notification{}, int64(0), nil)
 	prRepo.On("GetNotificationsByPrId", "pr-1", string(pr_db.NotificationKindCondition), "", false).Return([]pr_db.Notification{}, int64(0), nil)
 
@@ -515,7 +515,7 @@ func TestPullslipOutputQueuesOnlySavedPDFRequests(t *testing.T) {
 			pr.Side = prservice.SideLending
 			pr.State = prservice.LenderStateWillSupply
 			repo := new(MockPrRepo)
-			repo.On("ListPatronRequests", mock.Anything).Return([]pr_db.PatronRequest{pr}, int64(200), nil).Once()
+			repo.On("ListPatronRequestsSearchView", mock.Anything).Return([]pr_db.PatronRequestSearchView{pr}, int64(200), nil).Once()
 			psRepo := new(MockPsRepo)
 			if tc.regenerate {
 				psRepo.On("GetPullSlipByIdAndOwner", "slip", sym).Return(pullSlipFixture("slip"), nil)

@@ -234,7 +234,7 @@ func (p PullSlipApiHandler) getPdfByte(ctx common.ExtendedContext, w http.Respon
 		return []byte{}, nil, wrappedErr
 	}
 
-	prs, _, err := p.prRepo.ListPatronRequests(ctx, pr_db.ListPatronRequestsParams{Limit: MAX_RECORDS_PER_PDF, Offset: 0}, pgcql)
+	views, _, err := p.prRepo.ListPatronRequestsSearchView(ctx, pr_db.ListPatronRequestsParams{Limit: MAX_RECORDS_PER_PDF, Offset: 0}, pgcql)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			api.AddNotFoundError(w)
@@ -244,11 +244,15 @@ func (p PullSlipApiHandler) getPdfByte(ctx common.ExtendedContext, w http.Respon
 		return []byte{}, nil, err
 	}
 
-	if len(prs) == 0 {
+	if len(views) == 0 {
 		api.AddBadRequestError(ctx, w, errors.New("no patron requests found"))
 		return []byte{}, nil, errors.New("no patron requests found")
 	}
 
+	prs := make([]pr_db.PatronRequest, 0, len(views))
+	for _, view := range views {
+		prs = append(prs, pr_db.PatronRequestForSlip(view))
+	}
 	pdf, err := p.pdfService.GeneratePdfPullSlipForPrs(ctx, prs)
 	if err != nil {
 		api.AddInternalError(ctx, w, err)

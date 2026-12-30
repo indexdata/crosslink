@@ -24,7 +24,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // mockEmailPrRepo implements pr_db.PrRepo for email sender tests.
-// Only ListPatronRequests is overridden; all other methods panic via the nil embed.
+// Methods it does not override panic via the nil embed.
 type mockEmailPrRepo struct {
 	pr_db.PrRepo
 	listResult     []pr_db.PatronRequest
@@ -60,6 +60,15 @@ func (m *mockEmailPrRepo) ListPatronRequests(_ common.ExtendedContext, params pr
 		return m.listResult, m.fullCount, m.listErr
 	}
 	return m.listResult, int64(len(m.listResult)), m.listErr
+}
+
+func (m *mockEmailPrRepo) ListPatronRequestsSearchView(ctx common.ExtendedContext, params pr_db.ListPatronRequestsParams, query pgcql.Query) ([]pr_db.PatronRequestSearchView, int64, error) {
+	requests, count, err := m.ListPatronRequests(ctx, params, query)
+	views := make([]pr_db.PatronRequestSearchView, 0, len(requests))
+	for _, pr := range requests {
+		views = append(views, pr_db.PatronRequestSearchView{ID: pr.ID, Side: pr.Side, State: pr.State, StateModel: pr.StateModel, IllRequest: pr.IllRequest})
+	}
+	return views, count, err
 }
 
 func (m *mockEmailPrRepo) GetTemplateByPurposeAudienceLabelAndOwner(_ common.ExtendedContext, params pr_db.GetTemplateByPurposeAudienceLabelAndOwnerParams) (pr_db.Template, error) {

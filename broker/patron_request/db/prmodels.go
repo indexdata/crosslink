@@ -11,6 +11,11 @@ type NotificationReceipt string
 type NotificationDirection string
 type NotificationKind string
 
+const (
+	SideBorrowing PatronRequestSide = "borrowing"
+	SideLending   PatronRequestSide = "lending"
+)
+
 // LmsStatus is an item's last confirmed LMS operation, independent of request state.
 type LmsStatus string
 

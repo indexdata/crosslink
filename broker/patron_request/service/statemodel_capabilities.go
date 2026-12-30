@@ -17,8 +17,8 @@ const (
 )
 
 const (
-	SideBorrowing pr_db.PatronRequestSide = "borrowing"
-	SideLending   pr_db.PatronRequestSide = "lending"
+	SideBorrowing = pr_db.SideBorrowing
+	SideLending   = pr_db.SideLending
 )
 
 const (

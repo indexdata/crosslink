@@ -1971,7 +1971,7 @@ components:
             Supported placeholders for patron request templates include
             {{.ReqId}}, {{.CancellationReason}}, {{.PickupLocation}}, {{.PickupURL}}, {{.NeededBy}},
             {{.Title}}, {{.TitleOfComponent}}, {{.Author}}, {{.AuthorOfComponent}},
-            {{.MaterialType}}, {{.DueDate}}, {{.ReturnAddress}}, {{.BarcodeBase64}},
+            {{.MaterialType}}, {{.DueDate}}, {{.ReturnName}}, {{.ReturnAddress}}, {{.BarcodeBase64}},
             {{.ServiceType}}, {{.ServiceLevel}}, {{.SystemIdentifier}},
             {{.Publisher}}, {{.Volume}}, {{.Issue}}, {{.Pages}}, {{.PagesRequested}}, {{.StaffNotes}},
             {{.CallNumber}}, {{.Location}}, {{.ShelvingLocation}}, {{.LoanConditions}}, {{.PatronGivenName}}, {{.PatronName}},

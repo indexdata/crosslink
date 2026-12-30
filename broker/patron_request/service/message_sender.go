@@ -24,6 +24,10 @@ type PatronRequestMessageSender struct {
 var configuredBrokerSymbol = utils.GetEnv("BROKER_SYMBOL", "ISIL:BROKER")
 
 func (ms *PatronRequestMessageSender) sendSupplyingAgencyMessage(ctx common.ExtendedContext, parentEventID string, pr pr_db.PatronRequest, messageInfo iso18626.MessageInfo, statusInfo iso18626.StatusInfo, deliveryInfo *iso18626.DeliveryInfo) (events.EventStatus, *events.EventResult, error) {
+	return ms.sendSupplyingAgencyMessageWithReturnInfo(ctx, parentEventID, pr, messageInfo, statusInfo, deliveryInfo, nil)
+}
+
+func (ms *PatronRequestMessageSender) sendSupplyingAgencyMessageWithReturnInfo(ctx common.ExtendedContext, parentEventID string, pr pr_db.PatronRequest, messageInfo iso18626.MessageInfo, statusInfo iso18626.StatusInfo, deliveryInfo *iso18626.DeliveryInfo, returnInfo *iso18626.ReturnInfo) (events.EventStatus, *events.EventResult, error) {
 	reqAuthority, reqSymbol, err := common.SplitSymbol(pr.RequesterSymbol.String)
 	if err != nil {
 		return events.EventStatusError, nil, errors.New("invalid requester symbol")
@@ -54,6 +58,7 @@ func (ms *PatronRequestMessageSender) sendSupplyingAgencyMessage(ctx common.Exte
 		MessageInfo:  messageInfo,
 		StatusInfo:   statusInfo,
 		DeliveryInfo: deliveryInfo,
+		ReturnInfo:   returnInfo,
 	}
 	if illMessage.SupplyingAgencyMessage.StatusInfo.LastChange.IsZero() {
 		illMessage.SupplyingAgencyMessage.StatusInfo.LastChange = utils.XSDDateTime{Time: time.Now()}

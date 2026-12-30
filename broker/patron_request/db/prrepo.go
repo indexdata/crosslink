@@ -9,6 +9,8 @@ import (
 	"github.com/indexdata/cql-go/pgcql"
 	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/repo"
+	dirapi "github.com/indexdata/crosslink/directory/api"
+	"github.com/indexdata/crosslink/iso18626"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -249,6 +251,46 @@ func patronRequestFromSearchView(v PatronRequestSearchView) PatronRequest {
 		CancellationReason:        v.CancellationReason,
 		DueAt:                     v.DueAt,
 	}
+}
+
+// LoanReturnInfo uses the pick location's name and Shipping address if both
+// are present. Otherwise it uses the supplier's, even if the address is empty.
+// Ignoring Default addresses lets a branch direct returns to the main library
+// by omitting its Shipping address. The supplier is always the return agency.
+func (v PatronRequestSearchView) LoanReturnInfo() *iso18626.ReturnInfo {
+	name := v.SupplierPickLocationName.String
+	address := common.DirectoryShippingAddress(dirapi.Entry{Addresses: &v.SupplierPickLocationAddresses})
+	if name == "" || common.FormatPhysicalAddress(&address) == "" {
+		name = common.PeerNameWithSymbol(v.SupplierName.String, v.SupplierSymbol.String)
+		address = common.DirectoryShippingAddress(dirapi.Entry{Addresses: &v.SupplierAddresses})
+	}
+	authority, value := common.SplitSymbolLenient(v.SupplierSymbol.String)
+	return &iso18626.ReturnInfo{
+		ReturnAgencyId: &iso18626.TypeAgencyId{
+			AgencyIdType:  iso18626.TypeSchemeValuePair{Text: authority},
+			AgencyIdValue: value,
+		},
+		Name:            name,
+		PhysicalAddress: &address,
+	}
+}
+
+// SlipNeedsReturnInfo reports whether to look up missing return details for
+// a lending request. This includes CopyOrLoan and excludes Copy.
+func SlipNeedsReturnInfo(pr PatronRequest) bool {
+	service := pr.IllRequest.ServiceInfo
+	isCopy := service != nil && service.ServiceType == iso18626.TypeServiceTypeCopy
+	return pr.Side == SideLending && !isCopy && pr.IllResponse.ReturnInfo == nil
+}
+
+// PatronRequestForSlip fills in missing return details for pull slips and
+// emails. Do not save the resulting request.
+func PatronRequestForSlip(v PatronRequestSearchView) PatronRequest {
+	pr := patronRequestFromSearchView(v)
+	if SlipNeedsReturnInfo(pr) {
+		pr.IllResponse.ReturnInfo = v.LoanReturnInfo()
+	}
+	return pr
 }
 
 func (r *PgPrRepo) UpdatePatronRequest(ctx common.ExtendedContext, params UpdatePatronRequestParams) (PatronRequest, error) {

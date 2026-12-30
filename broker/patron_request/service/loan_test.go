@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/indexdata/crosslink/broker/common"
 	"github.com/indexdata/crosslink/broker/events"
 	"github.com/indexdata/crosslink/broker/ill_db"
@@ -181,6 +182,67 @@ func TestShippingWithoutDateRetainsCompletedCheckout(t *testing.T) {
 	adapter.AssertNumberOfCalls(t, "CheckOutItem", 1)
 }
 
+func TestShippingSendsAndStoresReturnInfo(t *testing.T) {
+	disabled := false
+	view := pr_db.PatronRequestSearchView{
+		SupplierSymbol:           getDbText("ISIL:SUP"),
+		SupplierName:             getDbText("Main"),
+		SupplierPickLocationName: getDbText("North"),
+		SupplierPickLocationAddresses: []dirapi.Address{{Type: dirapi.AddressTypeShipping, AddressComponents: &[]dirapi.AddressComponent{
+			{Type: dirapi.AddressComponentTypeThoroughfare, Value: "2 Dock Road"},
+		}}},
+	}
+	for _, tc := range []struct {
+		name       string
+		entry      dirapi.Entry
+		refreshErr error
+		viewErr    error
+	}{
+		{name: "included"},
+		{name: "failed pick location refresh", refreshErr: errors.New("directory unavailable")},
+		{name: "turned off by the supplier", entry: dirapi.Entry{IllConfig: &dirapi.IllConfig{IncludeReturnInfo: &disabled}}},
+		{name: "failed read", viewErr: errors.New("view unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := testLoan()
+			pickLocation := uuid.New()
+			pr.SupplierPickLocationID = pgtype.UUID{Bytes: pickLocation, Valid: true}
+			repo := &MockPrRepo{savedPr: pr, savedItems: []pr_db.Item{{ID: "a", PrID: pr.ID, Barcode: "a"}}}
+			directory := new(IllRepoMock)
+			refreshed := false
+			directory.On("GetCachedPeerByDirectoryEntryID", pickLocation, mock.Anything).
+				Run(func(mock.Arguments) { refreshed = true }).Return(ill_db.Peer{}, "", tc.refreshErr)
+			repo.On("GetPatronRequestSearchView", pr.ID).
+				Run(func(mock.Arguments) { assert.True(t, refreshed, "refresh before reading the view") }).Return(view, tc.viewErr)
+			directory.On("GetCachedPeersBySymbols", mock.Anything, mock.Anything).Return([]ill_db.Peer{{CustomData: tc.entry}}, "", nil)
+			adapter := new(mockLmsAdapter)
+			adapter.On("CheckOutItem", "", "a", "", "").Return(&lms.CheckedOutItem{}, nil)
+			sender := new(MockIso18626Handler)
+			svc := CreatePatronRequestActionService(repo, directory, new(MockEventBus), sender, nil, nil, nil, nil)
+
+			result := svc.shipLenderRequest(appCtx, "event", pr, adapter, pr.IllRequest, actionParams{})
+
+			if tc.viewErr != nil {
+				require.Equal(t, events.EventStatusError, result.status)
+				adapter.AssertNotCalled(t, "CheckOutItem", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+				assert.Nil(t, sender.lastSupplyingAgencyMessage)
+				return
+			}
+			require.Equal(t, events.EventStatusSuccess, result.status)
+			sent := sender.lastSupplyingAgencyMessage.ReturnInfo
+			assert.Equal(t, sent, result.pr.IllResponse.ReturnInfo)
+			if tc.entry.IllConfig != nil {
+				assert.Nil(t, sent)
+				return
+			}
+			require.NotNil(t, sent)
+			assert.Equal(t, "North", sent.Name)
+			assert.Equal(t, "2 Dock Road", sent.PhysicalAddress.Line1)
+			assert.Equal(t, "SUP", sent.ReturnAgencyId.AgencyIdValue)
+		})
+	}
+}
+
 func TestShippingCheckoutTitlePreservesItemLocations(t *testing.T) {
 	pr := testLoan()
 	item := pr_db.Item{
@@ -249,6 +311,7 @@ func TestShippingRetryRecalculatesDueDate(t *testing.T) {
 			require.NotEqual(t, events.EventStatusSuccess, status)
 			assert.Equal(t, tc.initialDays > 0 || tc.initialManual != nil, repo.savedPr.DueAt.Valid)
 			assert.Equal(t, pr.State, repo.savedPr.State)
+			assert.Equal(t, pr.IllResponse, repo.savedPr.IllResponse, "failed send must not store the message")
 
 			initialLookup.Unset()
 			entry = dirapi.Entry{IllConfig: &dirapi.IllConfig{}}

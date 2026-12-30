@@ -1224,16 +1224,16 @@ func (a *PatronRequestApiHandler) PostTemplatesPreview(w http.ResponseWriter, r 
 			return
 		}
 		for _, id := range *preview.RequestIds {
-			pr := a.getOwnedPatronRequest(w, ctx, id, nil, tenant)
-			if pr == nil {
+			view := a.getOwnedPatronRequestSearchView(w, ctx, id, nil, tenant)
+			if view == nil {
 				return
 			}
-			notes, conditions, err := pr_db.GetTemplateNotifications(ctx, a.prRepo, pr.ID)
+			notes, conditions, err := pr_db.GetTemplateNotifications(ctx, a.prRepo, view.ID)
 			if err != nil {
 				api.AddInternalError(ctx, w, err)
 				return
 			}
-			samples = append(samples, prservice.TemplateSample{RequestID: pr.ID, Request: *pr, Notes: notes, Conditions: conditions})
+			samples = append(samples, prservice.TemplateSample{RequestID: view.ID, Request: pr_db.PatronRequestForSlip(*view), Notes: notes, Conditions: conditions})
 		}
 	}
 	pdfs := make([][]byte, 0, len(samples))

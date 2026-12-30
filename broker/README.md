@@ -1017,3 +1017,8 @@ pick location. An unmapped code never blocks receiving or filling a request.
 `add-item` refuses a later item whose code belongs to a different entry. To
 move a request to another branch, remove all its items and add one with a
 `location` code that belongs to the new branch.
+
+Pull slips and the `Loaned` message show where to return the item. They use
+the pick location's name and `Shipping` address if both are present. Otherwise
+they use the supplier's. Set the supplier's `illConfig.includeReturnInfo` to
+`false` to omit return details from the message.
