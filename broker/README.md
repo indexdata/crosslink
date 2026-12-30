@@ -1011,9 +1011,11 @@ matches a code exactly, including case, after trimming surrounding whitespace.
 
 When a request arrives, the broker looks for its `summaryHoldings` location
 among the codes of the entry the request is addressed to and that entry's
-branches. After that, only the first item added to a request can change the
-pick location. An unmapped code never blocks receiving or filling a request.
+branches. If the request has no pick location, the first item with a mapped
+location sets it. A pick location that is already set can be replaced only by
+an item added while the request has no items. An unmapped code never blocks
+receiving or filling a request.
 
-`add-item` refuses a later item whose code belongs to a different entry. To
-move a request to another branch, remove all its items and add one with a
-`location` code that belongs to the new branch.
+`add-item` refuses a later item whose code belongs to an entry other than the
+pick location. To move a request to another branch, remove all its items and
+add one with a `location` code that belongs to the new branch.

@@ -1840,7 +1840,7 @@ func (a *PatronRequestActionService) ensureLenderRequestItem(ctx common.Extended
 	}
 	// CopyOrLoan can reserve a copy at shipping after staff have assigned a branch.
 	pickLocation := pr.SupplierPickLocationID
-	if len(items) == 0 && location != "" {
+	if (len(items) == 0 || !pickLocation.Valid) && location != "" {
 		pickLocation = a.itemPickLocation(ctx, pr, location)
 	}
 	// Commit the reservation identifier and LMS status together, after the LMS call.
@@ -1986,15 +1986,16 @@ func (a *PatronRequestActionService) addItemLenderRequest(ctx common.ExtendedCon
 	return actionExecutionResult{status: events.EventStatusSuccess, result: result, pr: updatedPr}
 }
 
-// Only the first item can change the pick location.
+// Any item with a mapped location can set an empty pick location. One that is
+// already set can be replaced only while the request has no items.
 func (a *PatronRequestActionService) addedItemPickLocation(ctx common.ExtendedContext, pr pr_db.PatronRequest, items []pr_db.Item, location string) (pgtype.UUID, *events.PickLocationChange, *actionExecutionResult) {
 	fail := func(message string, err error) (pgtype.UUID, *events.PickLocationChange, *actionExecutionResult) {
 		status, result := logActionErrorAndReturnResult(ctx, message, err)
 		return pr.SupplierPickLocationID, nil, &actionExecutionResult{status: status, result: result, pr: pr}
 	}
 	current := pr.SupplierPickLocationID
-	if len(items) > 0 {
-		if !current.Valid || location == "" {
+	if len(items) > 0 && current.Valid {
+		if location == "" {
 			return current, nil, nil
 		}
 		accepted, err := a.pickLocationAcceptsCode(ctx, pr, location)

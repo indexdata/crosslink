@@ -224,6 +224,8 @@ func TestEnsureLenderRequestItemPickLocation(t *testing.T) {
 			wantLocation: "B1", wantShelving: "Stacks", want: pickID(f.branchB)},
 		{name: "copy reserved after an item added by hand", items: []pr_db.Item{handAdded}, current: pickID(f.branchA), lmsLocation: "B1",
 			wantLocation: "B1", wantShelving: "Stacks", want: pickID(f.branchA)},
+		{name: "copy reserved after an item added by hand sets an empty pick location", items: []pr_db.Item{handAdded}, lmsLocation: "B1",
+			wantLocation: "B1", wantShelving: "Stacks", want: pickID(f.branchB)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &MockPrRepo{savedItems: slices.Clone(tc.items)}
@@ -305,7 +307,8 @@ func TestAddItemPickLocation(t *testing.T) {
 		{name: "later item with an unmapped location", items: []pr_db.Item{existing}, current: pickID(f.branchA), location: "UNKNOWN", want: pickID(f.branchA)},
 		{name: "later item without a location", items: []pr_db.Item{existing}, current: pickID(f.branchA), want: pickID(f.branchA)},
 		{name: "later item from the pick location", items: []pr_db.Item{existing}, current: pickID(f.branchA), location: "A1", want: pickID(f.branchA)},
-		{name: "later item on a request without a pick location", items: []pr_db.Item{existing}, location: "B1"},
+		{name: "later item sets an empty pick location", items: []pr_db.Item{existing}, location: "B1", want: pickID(f.branchB)},
+		{name: "later item with an unmapped location leaves the pick location empty", items: []pr_db.Item{existing}, location: "UNKNOWN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &MockPrRepo{savedItems: slices.Clone(tc.items)}
