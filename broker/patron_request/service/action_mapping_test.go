@@ -325,7 +325,7 @@ func TestGetAllowedActionsForPatronRequest1(t *testing.T) {
 		mapping.GetAllowedActionsForPatronRequest(pr_db.PatronRequest{Side: SideBorrowing, State: BorrowerStateLimitChecked}, false))
 
 	assert.Equal(t, proapi.AllowedActions{Actions: []proapi.AllowedAction{
-		{Name: string(LenderActionAddItem), Parameters: []string{"barcode", "callNumber", "title", "itemId"}, Available: true},
+		{Name: string(LenderActionAddItem), Parameters: []string{"barcode", "callNumber", "title", "itemId", "location", "shelvingLocation"}, Available: true},
 		{Name: string(LenderActionRemoveItem), Parameters: []string{"barcode"}, Available: true},
 		{Name: string(LenderActionAddCondition), Parameters: []string{"note", "loanCondition", "cost", "currency"}, Available: true},
 		{Name: string(LenderActionPullslipPrinted), Parameters: []string{}, Primary: &tt, Available: true},

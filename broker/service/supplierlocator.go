@@ -435,8 +435,10 @@ func (s *SupplierLocator) addLocatedSupplier(ctx common.ExtendedContext, transId
 		},
 		LocalSupplier:          supplier.Local,
 		ItemID:                 pgtype.Text{String: supplier.ItemID, Valid: supplier.ItemID != ""},
-		CallNumber:             pgtype.Text{String: supplier.CallNumber, Valid: supplier.ItemID != "" && supplier.CallNumber != ""},
+		CallNumber:             optionalText(supplier.CallNumber),
 		HoldingsPolicyResolved: pgtype.Bool{Bool: supplier.CustomData.HoldingsPolicy == nil || !supplier.DeferHoldingsPolicy, Valid: true},
+		Location:               optionalText(supplier.Location),
+		ShelvingLocation:       optionalText(supplier.ShelvingLocation),
 	})
 	return &sup, err
 }
@@ -552,6 +554,8 @@ func (s *SupplierLocator) checkAvailability(ctx common.ExtendedContext, event ev
 		}
 		sup.ItemID = pgtype.Text{}
 		sup.CallNumber = pgtype.Text{}
+		sup.Location = pgtype.Text{}
+		sup.ShelvingLocation = pgtype.Text{}
 	}
 	if configErr != nil {
 		lookupDetails.Outcome = "invalid-configuration"
@@ -637,10 +641,13 @@ func (s *SupplierLocator) checkAvailability(ctx common.ExtendedContext, event ev
 		if selected == nil {
 			holdingsResults = nil
 		} else {
-			sup.ItemID = pgtype.Text{String: selected.ItemID, Valid: selected.ItemID != ""}
-			sup.CallNumber = pgtype.Text{String: selected.CallNumber, Valid: selected.ItemID != "" && selected.CallNumber != ""}
+			sup.ItemID = optionalText(selected.ItemID)
+			sup.CallNumber = optionalText(selected.CallNumber)
+			sup.Location = optionalText(selected.Location)
+			sup.ShelvingLocation = optionalText(selected.ShelvingLocation)
 		}
-		selectedItem = &catalog.Holding{ItemId: sup.ItemID.String, CallNumber: sup.CallNumber.String}
+		selectedItem = &catalog.Holding{ItemId: sup.ItemID.String, CallNumber: sup.CallNumber.String,
+			Location: sup.Location.String, ShelvingLocation: sup.ShelvingLocation.String}
 		policyResolved = &pgtype.Bool{Bool: selected != nil, Valid: true}
 		eventData["holdingsPolicyUnresolved"] = false
 	}
@@ -672,10 +679,14 @@ func (s *SupplierLocator) updateAvailabilitySupplier(ctx common.ExtendedContext,
 		current = true
 		changed := false
 		if item != nil {
-			itemID := pgtype.Text{String: item.ItemId, Valid: item.ItemId != ""}
-			callNumber := pgtype.Text{String: item.CallNumber, Valid: item.ItemId != "" && item.CallNumber != ""}
-			if supplier.ItemID != itemID || supplier.CallNumber != callNumber {
+			itemID := optionalText(item.ItemId)
+			callNumber := optionalText(item.CallNumber)
+			location := optionalText(item.Location)
+			shelvingLocation := optionalText(item.ShelvingLocation)
+			if supplier.ItemID != itemID || supplier.CallNumber != callNumber ||
+				supplier.Location != location || supplier.ShelvingLocation != shelvingLocation {
 				supplier.ItemID, supplier.CallNumber = itemID, callNumber
+				supplier.Location, supplier.ShelvingLocation = location, shelvingLocation
 				changed = true
 			}
 		}
@@ -695,6 +706,10 @@ func (s *SupplierLocator) updateAvailabilitySupplier(ctx common.ExtendedContext,
 		return nil
 	})
 	return current, err
+}
+
+func optionalText(value string) pgtype.Text {
+	return pgtype.Text{String: value, Valid: value != ""}
 }
 
 func supplierAvailabilityConfigured(entry dirapi.Entry) (bool, error) {

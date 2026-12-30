@@ -1,6 +1,7 @@
 package events
 
 import (
+	"github.com/google/uuid"
 	"github.com/indexdata/crosslink/broker/catalog"
 	pr_db "github.com/indexdata/crosslink/broker/patron_request/db"
 	"github.com/indexdata/crosslink/httpclient"
@@ -124,7 +125,20 @@ type ActionResult struct {
 	// ContinuationAllowed records a tolerated non-success result after the
 	// request update commits. Request-update failures never set this flag;
 	// task-processing and child-chain errors are checked separately.
-	ContinuationAllowed bool `json:"continuationAllowed,omitempty"`
+	ContinuationAllowed bool                `json:"continuationAllowed,omitempty"`
+	PickLocationChange  *PickLocationChange `json:"pickLocationChange,omitempty"`
+}
+
+// PickLocationChange records a switch between pick locations during add-item.
+type PickLocationChange struct {
+	Previous PickLocationRef `json:"previous"`
+	New      PickLocationRef `json:"new"`
+}
+
+// PickLocationRef identifies a Directory entry used as a pick location.
+type PickLocationRef struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name,omitempty"`
 }
 
 type EventError struct {

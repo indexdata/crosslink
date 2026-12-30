@@ -697,6 +697,42 @@ func TestPostPatronRequestsIdActionReturnsExclusiveTaskError(t *testing.T) {
 	}
 }
 
+type MockActionTaskProcessorPickLocationChange struct {
+	change events.PickLocationChange
+}
+
+func (m *MockActionTaskProcessorPickLocationChange) ProcessInvokeActionTask(ctx common.ExtendedContext, event events.Event) (events.Event, error) {
+	return events.Event{ID: event.ID, EventStatus: events.EventStatusSuccess, ResultData: events.EventResult{
+		CommonEventData: events.CommonEventData{ActionResult: &events.ActionResult{
+			Outcome:            prservice.ActionOutcomeSuccess,
+			PickLocationChange: &m.change,
+		}},
+	}}, nil
+}
+
+func TestPostPatronRequestsIdActionReportsPickLocationChange(t *testing.T) {
+	previous, next := uuid.New(), uuid.New()
+	handler := NewPrApiHandler(new(PrRepoOkapiOwner), new(MockEventBusCapture), mockEventRepo, tenant.NewResolver(), nil, 10)
+	handler.SetActionTaskProcessor(&MockActionTaskProcessorPickLocationChange{change: events.PickLocationChange{
+		Previous: events.PickLocationRef{ID: previous},
+		New:      events.PickLocationRef{ID: next, Name: "Branch B"},
+	}})
+	req, _ := http.NewRequest("POST", "/", strings.NewReader(`{"action":"`+string(prservice.BorrowerActionCheckDuplicate)+`"}`))
+	rr := httptest.NewRecorder()
+
+	handler.PostPatronRequestsIdAction(rr, req, "3", proapi.PostPatronRequestsIdActionParams{Side: &proapiBorrowingSide})
+
+	assert.Equal(t, http.StatusOK, rr.Code)
+	var result proapi.ActionResult
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &result))
+	if assert.NotNil(t, result.PickLocationChange) {
+		assert.Equal(t, previous, result.PickLocationChange.Previous.Id)
+		assert.Nil(t, result.PickLocationChange.Previous.Name)
+		assert.Equal(t, next, result.PickLocationChange.New.Id)
+		assert.Equal(t, "Branch B", *result.PickLocationChange.New.Name)
+	}
+}
+
 func TestPostPatronRequestsIdActionRejectsTerminate(t *testing.T) {
 	handler := NewPrApiHandler(new(PrRepoOkapiOwner), new(MockEventBusCapture), mockEventRepo, tenant.NewResolver(), nil, 10)
 	handler.SetActionTaskProcessor(&MockActionTaskProcessor{})

@@ -32,8 +32,9 @@ func CreateApiDirectory(client *http.Client, urls []string) DirectoryLookupAdapt
 	return &ApiDirectory{client: client, urls: urls}
 }
 
-func (a *ApiDirectory) getDirectory(ctx common.ExtendedContext, symbols []string, tenant string, durl string, entryID string) ([]DirectoryEntry, string, error) {
+func (a *ApiDirectory) getDirectory(ctx common.ExtendedContext, params DirectoryLookupParams, durl string) ([]DirectoryEntry, string, error) {
 	ctx = ctx.WithArgs(ctx.LoggerArgs().WithComponent(COMP))
+	symbols, tenant, entryID := params.Symbols, params.Tenant, params.EntryID
 	var cql string
 	if len(symbols) > 0 {
 		symbolTerm := cqlbuilder.EscapeMaskingChars(cqlbuilder.EscapeSpecialChars(strings.Join(symbols, " ")))
@@ -47,6 +48,9 @@ func (a *ApiDirectory) getDirectory(ctx common.ExtendedContext, symbols []string
 	}
 	if cql == "" && entryID == "" {
 		return []DirectoryEntry{}, "", fmt.Errorf("no symbols or tenant provided for directory lookup")
+	}
+	if params.PickLocationCode != "" && cql != "" {
+		cql += " and pickLocationCode==\"" + cqlbuilder.EscapeMaskingChars(cqlbuilder.EscapeSpecialChars(params.PickLocationCode)) + "\""
 	}
 	var dirEntries []DirectoryEntry
 	query := "?limit=1000&cql=" + url.QueryEscape(cql)
@@ -103,7 +107,7 @@ func (a *ApiDirectory) getDirectory(ctx common.ExtendedContext, symbols []string
 				childSymbolsById[parentID] = append(childSymbolsById[parentID], symbols...)
 			}
 		}
-		if len(symbols) == 0 && entryID == "" {
+		if len(symbols) == 0 && entryID == "" && params.PickLocationCode == "" {
 			ctx.Logger().Info("Directory entry has no symbols and will be ignored", "entryName", d.Name)
 			continue
 		}
@@ -162,7 +166,7 @@ func (a *ApiDirectory) Lookup(ctx common.ExtendedContext, params DirectoryLookup
 	var directoryList []DirectoryEntry
 	var query string
 	for _, durl := range a.urls {
-		d, queryVal, err := a.getDirectory(ctx, params.Symbols, params.Tenant, durl, params.EntryID)
+		d, queryVal, err := a.getDirectory(ctx, params, durl)
 		query = queryVal
 		if err != nil {
 			return []DirectoryEntry{}, query, err
