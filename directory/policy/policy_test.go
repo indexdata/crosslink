@@ -172,16 +172,12 @@ func setExtension(schema *openapi3.Schema, name string, value any) {
 	schema.Extensions[name] = value
 }
 
-func level(entryType string, tenant string, configs string) policy.Level {
+func level(entryType string, configs string) policy.Level {
 	var parsed map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(configs), &parsed); err != nil {
 		panic(err)
 	}
-	var owner *string
-	if tenant != "" {
-		owner = &tenant
-	}
-	return policy.Level{Type: entryType, Tenant: owner, Configs: parsed}
+	return policy.Level{Type: entryType, Configs: parsed}
 }
 
 func resolve(t *testing.T, p *policy.Policy, chain ...policy.Level) map[string]any {
@@ -197,16 +193,16 @@ func resolve(t *testing.T, p *policy.Policy, chain ...policy.Level) map[string]a
 
 func TestResolveBoundariesAndExceptions(t *testing.T) {
 	p := loadPolicy(t)
-	consortium := level(policy.TypeConsortium, "C", `{
+	consortium := level(policy.TypeConsortium, `{
 		"illConfig": {"maxRequestsPerPatron": 10, "iso18626Url": "https://consortium/iso", "loadBalancingPolicy": "deficit", "isPickupLocation": true, "lendersOfLastResort": [{"authority":"ISIL","symbol":"LAST"}]},
 		"catalogConfig": {"profile": "Koha"}
 	}`)
-	institution := level(policy.TypeInstitution, "T", `{
+	institution := level(policy.TypeInstitution, `{
 		"illConfig": {"iso18626Url": "https://inst/iso"},
 		"lmsConfig": {"vendor": "Horizon", "address": "https://ncip", "fromAgency": "INST", "fromAgencyAuthentication": "secret", "requesterPickupLocation": "MAIN", "itemLocation": "STACKS"},
 		"holdingsPolicy": {"locations": []}
 	}`)
-	branch := level(policy.TypeBranch, "T", `{"lmsConfig": {"requesterPickupLocation": "BR1"}, "name": "kept"}`)
+	branch := level(policy.TypeBranch, `{"lmsConfig": {"requesterPickupLocation": "BR1"}, "name": "kept"}`)
 
 	got := resolve(t, p, institution, consortium)
 	require.Equal(t, map[string]any{
@@ -229,18 +225,18 @@ func TestResolveBoundariesAndExceptions(t *testing.T) {
 	}, got["illConfig"])
 	require.Equal(t, map[string]any{"locations": []any{}}, got["holdingsPolicy"])
 
-	got = resolve(t, p, level(policy.TypeInstitution, "", `{}`))
+	got = resolve(t, p, level(policy.TypeInstitution, `{}`))
 	require.Empty(t, got, "nothing to inherit leaves fields unset")
 }
 
 func TestResolveMergeUnitsAndArrays(t *testing.T) {
 	p := loadPolicy(t)
-	institution := level(policy.TypeInstitution, "T", `{
+	institution := level(policy.TypeInstitution, `{
 		"lmsConfig": {"vendor": "Horizon", "ncipVersion": "1.0", "address": "A", "fromAgency": "INST", "fromAgencyAuthentication": "secret"},
 		"catalogConfig": {"sru": {"address": "https://sru"}, "queryConfig": {"type": "cql", "title": "t={term}"}},
 		"illConfig": {"lendersOfLastResort": [{"authority":"ISIL","symbol":"LAST"}]}
 	}`)
-	branch := level(policy.TypeBranch, "T", `{
+	branch := level(policy.TypeBranch, `{
 		"lmsConfig": {"address": "B", "fromAgency": "BR"},
 		"catalogConfig": {"zoom": {"address": "z3950"}},
 		"illConfig": {"lendersOfLastResort": []}
@@ -278,23 +274,23 @@ func TestResolveMergedContainerList(t *testing.T) {
 		}
 		return map[string]any{"lendersOfLastResort": items}
 	}
-	consortium := level(policy.TypeConsortium, "", lenders("C1", "C2"))
-	institution := level(policy.TypeInstitution, "T", lenders("I1", "C1"))
-	branch := level(policy.TypeBranch, "T", lenders("B1"))
+	consortium := level(policy.TypeConsortium, lenders("C1", "C2"))
+	institution := level(policy.TypeInstitution, lenders("I1", "C1"))
+	branch := level(policy.TypeBranch, lenders("B1"))
 
 	require.Equal(t, want("C1", "C2"), resolve(t, p, consortium)["illConfig"])
 	require.Equal(t, want("C1", "C2", "I1"), resolve(t, p, institution, consortium)["illConfig"],
 		"ancestors come first and exact duplicates are dropped")
 	require.Equal(t, want("C1", "C2", "I1", "B1"), resolve(t, p, branch, institution, consortium)["illConfig"])
 
-	empty := level(policy.TypeInstitution, "T", lenders())
+	empty := level(policy.TypeInstitution, lenders())
 	require.Equal(t, want("C1", "C2"), resolve(t, p, empty, consortium)["illConfig"], "an empty array does not block merging")
 	require.Equal(t, want(), resolve(t, p, empty)["illConfig"], "a stored empty array with nothing to merge stays empty")
-	require.Equal(t, want("C1", "C2"), resolve(t, p, level(policy.TypeInstitution, "T", `{"illConfig": {"lendersOfLastResort": null}}`), consortium)["illConfig"])
-	require.NotContains(t, resolve(t, p, level(policy.TypeInstitution, "T", `{"illConfig": {"maxRequestsPerPatron": 1}}`))["illConfig"], "lendersOfLastResort",
+	require.Equal(t, want("C1", "C2"), resolve(t, p, level(policy.TypeInstitution, `{"illConfig": {"lendersOfLastResort": null}}`), consortium)["illConfig"])
+	require.NotContains(t, resolve(t, p, level(policy.TypeInstitution, `{"illConfig": {"maxRequestsPerPatron": 1}}`))["illConfig"], "lendersOfLastResort",
 		"nothing stored leaves the list unset")
 
-	_, err = p.Resolve([]policy.Level{level(policy.TypeInstitution, "T", `{"illConfig": {"lendersOfLastResort": {"symbol": "X"}}}`)})
+	_, err = p.Resolve([]policy.Level{level(policy.TypeInstitution, `{"illConfig": {"lendersOfLastResort": {"symbol": "X"}}}`)})
 	require.ErrorContains(t, err, "decode illConfig.lendersOfLastResort")
 }
 
@@ -337,9 +333,9 @@ func TestResolveList(t *testing.T) {
 
 func TestResolveOffValuesAfterResolution(t *testing.T) {
 	p := loadPolicy(t)
-	consortium := level(policy.TypeConsortium, "", `{"illConfig": {"defaultLoanPeriod": 30, "minimumCost": 5}}`)
-	institution := level(policy.TypeInstitution, "T", `{"illConfig": {"defaultLoanPeriod": 0, "minimumCost": 0}, "lmsConfig": {"vendor": "Horizon", "ncipVersion": "default"}}`)
-	branch := level(policy.TypeBranch, "T", `{}`)
+	consortium := level(policy.TypeConsortium, `{"illConfig": {"defaultLoanPeriod": 30, "minimumCost": 5}}`)
+	institution := level(policy.TypeInstitution, `{"illConfig": {"defaultLoanPeriod": 0, "minimumCost": 0}, "lmsConfig": {"vendor": "Horizon", "ncipVersion": "default"}}`)
+	branch := level(policy.TypeBranch, `{}`)
 	require.Equal(t, map[string]any{"defaultLoanPeriod": 30.0, "minimumCost": 5.0}, resolve(t, p, consortium)["illConfig"])
 	for _, chain := range [][]policy.Level{{institution, consortium}, {branch, institution, consortium}} {
 		got := resolve(t, p, chain...)
@@ -351,29 +347,21 @@ func TestResolveOffValuesAfterResolution(t *testing.T) {
 
 func TestResolveProtectedValues(t *testing.T) {
 	p := loadPolicy(t)
-	institution := level(policy.TypeInstitution, "T", `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": "secret"}}`)
-	otherTenantBranch := level(policy.TypeBranch, "OTHER", `{}`)
-	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST"}, resolve(t, p, otherTenantBranch, institution)["lmsConfig"],
-		"protected values never cross a tenant boundary")
-
-	redacted := institution
+	redacted := level(policy.TypeInstitution, `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": "secret"}}`)
 	redacted.Redact = true
-	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
-		resolve(t, p, level(policy.TypeBranch, "T", `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as the mask")
+	require.Equal(t, map[string]any{"address": policy.Mask, "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
+		resolve(t, p, level(policy.TypeBranch, `{}`), redacted)["lmsConfig"], "a hidden ancestor value is resolved as the mask")
 
-	empty := level(policy.TypeInstitution, "T", `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": ""}}`)
+	empty := level(policy.TypeInstitution, `{"lmsConfig": {"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": ""}}`)
 	empty.Redact = true
-	require.Equal(t, map[string]any{"address": "A", "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
-		resolve(t, p, level(policy.TypeBranch, "T", `{}`), empty)["lmsConfig"], "a hidden empty value is masked too")
+	require.Equal(t, map[string]any{"address": policy.Mask, "fromAgency": "INST", "fromAgencyAuthentication": policy.Mask},
+		resolve(t, p, level(policy.TypeBranch, `{}`), empty)["lmsConfig"], "a hidden empty value is masked too")
 
-	unset := level(policy.TypeInstitution, "T", `{"lmsConfig": {"vendor": "Horizon"}}`)
+	unset := level(policy.TypeInstitution, `{"lmsConfig": {"vendor": "Horizon"}}`)
 	unset.Redact = true
-	branch := level(policy.TypeBranch, "T", `{"lmsConfig": {"toAgency": "BR"}}`)
+	branch := level(policy.TypeBranch, `{"lmsConfig": {"toAgency": "BR"}}`)
 	require.Equal(t, map[string]any{"toAgency": "BR"}, resolve(t, p, branch, unset)["lmsConfig"],
 		"redaction does not change which entry supplies a merge unit")
-
-	unowned := level(policy.TypeInstitution, "", `{"lmsConfig": {"fromAgencyAuthentication": "secret"}}`)
-	require.Equal(t, map[string]any{"fromAgencyAuthentication": "secret"}, resolve(t, p, level(policy.TypeBranch, "", `{}`), unowned)["lmsConfig"])
 }
 
 func TestCheckWrite(t *testing.T) {
@@ -395,7 +383,7 @@ func TestCheckWrite(t *testing.T) {
 			[]string{"holdingsPolicy", "illConfig.maxRequestsPerPatron", "lmsConfig.address"}},
 		{"institution load balancing", policy.TypeInstitution, `{"illConfig": {"loadBalancingPolicy": "deficit", "maxRequestsPerPatron": 5}}`, []string{"illConfig.loadBalancingPolicy"}},
 		{"consortium lms", policy.TypeConsortium, `{"lmsConfig": {"vendor": "Koha"}, "catalogConfig": {"profile": "Koha"}}`, []string{"lmsConfig.vendor"}},
-		{"mask written back", policy.TypeInstitution, `{"lmsConfig": {"fromAgencyAuthentication": "` + policy.Mask + `"}}`, []string{"lmsConfig.fromAgencyAuthentication"}},
+		{"mask written back", policy.TypeInstitution, `{"lmsConfig": {"address": "` + policy.Mask + `", "fromAgencyAuthentication": "` + policy.Mask + `"}}`, []string{"lmsConfig.address", "lmsConfig.fromAgencyAuthentication"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			violations, err := p.CheckWrite(tc.entryType, parse(tc.body), stored)

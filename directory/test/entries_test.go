@@ -1608,11 +1608,11 @@ func TestEntrySensitiveFieldAccess(t *testing.T) {
 					if !ok {
 						t.Fatal("missing LMS config")
 					}
-					wantCredential := "***"
+					wantAddress, wantCredential := "***", "***"
 					if role.global || (role.owned && tenant == "ANINST") {
-						wantCredential = "pack_extra_lembas"
+						wantAddress, wantCredential = "https://also.not.real", "pack_extra_lembas"
 					}
-					if lmsConfig["fromAgencyAuthentication"] != wantCredential {
+					if lmsConfig["address"] != wantAddress || lmsConfig["fromAgencyAuthentication"] != wantCredential {
 						t.Fatal("unexpected sensitive field visibility")
 					}
 				})
