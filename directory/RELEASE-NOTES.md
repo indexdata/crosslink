@@ -1,5 +1,9 @@
 # Unreleased
 
+- `POST /closures` and `PATCH /closures/{id}` reject closure dates in the past
+  with HTTP 400, judged in UTC-12 so that a date that is still today anywhere
+  is accepted. A PATCH may resend a stored past date unchanged. Both also reject
+  an endDate before the startDate. Bulk import still accepts past closures.
 - Directory entries now inherit configuration through the consortium →
   institution → branch hierarchy. Entry GETs return merged values by default;
   pass `resolve-inherit=false` for stored values only. Inheritance boundaries,
